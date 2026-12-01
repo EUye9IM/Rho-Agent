@@ -20,12 +20,11 @@
 
 ## 分支与发布
 
-- 日常开发在 `dev` 分支，不要在 `master` 上直接开发。自测通过后手动把 `dev` 合入 `master` 并推送；`master` 是稳定分支。
-- 功能分支从 `dev` 开，PR 目标为 `master`。
-- CI：PR、`master` 推送与 tag 跑 test/fmt/clippy；`master` 推送与 tag 还构建并发布（nightly / 版本 release），`dev` 推送不触发 CI。master 的 required checks 不应包含 `build`。
-- 发布节奏（仓库根 `release.toml`：`allow-branch = ["dev"]`、`push = false`、`publish = false`、`tag = false`）：
-  1. 工作区干净时，在 `dev` 上跑 `cargo release <major|minor|patch> --execute`（先去掉 `--execute` 看 dry-run）。它只写 `Cargo.toml` + `Cargo.lock` 并在本地提交，不推送、不发 crates.io、不打 tag。
-  2. 把 `dev` 合入 `master` 并推送；`master` 推送会自动跑 test/fmt/clippy、构建并更新 nightly。
+- 直接在 `master` 上开发并推送；需要分支时从 `master` 开，PR 目标为 `master`。
+- CI：PR、`master` 推送与 tag 跑 test/fmt/clippy；`master` 推送与 tag 还构建并发布（nightly / 版本 release）。master 的 required checks 不应包含 `build`。
+- 发布节奏（仓库根 `release.toml`：`allow-branch = ["master"]`、`push = false`、`publish = false`、`tag = false`）：
+  1. 工作区干净时，在 `master` 上跑 `cargo release <major|minor|patch> --execute`（先去掉 `--execute` 看 dry-run）。它只写 `Cargo.toml` + `Cargo.lock` 并在本地提交，不推送、不发 crates.io、不打 tag。
+  2. 推送 `master`；`master` 推送会自动跑 test/fmt/clippy、构建并更新 nightly。
   3. 需要发布版本时，给 `master` 提交创建 tag `vX.Y.Z`（若用 CLI：`git tag -a vX.Y.Z && git push origin vX.Y.Z`）。tag 版本必须等于 `Cargo.toml` 版本，否则 CI 失败。
   4. tag 推送后 CI 跑 test/fmt/clippy、构建 `x86_64-musl` + `aarch64-musl`，并创建/更新 GitHub Release。
 - `cargo release` 来自第三方工具 `cargo-release`，不是仓库依赖，需自行安装。

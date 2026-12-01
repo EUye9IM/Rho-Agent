@@ -3,7 +3,6 @@ name: test
 on:
   push:
     # master 推送：测试 + 构建并发布 nightly；tag：测试 + 构建并发布版本 release。
-    # dev 推送不触发 CI。
     branches: [master]
     tags: ["v*"]
   # PR 跑 test/fmt/clippy（不构建），目标分支为 master。
