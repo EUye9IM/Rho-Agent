@@ -606,9 +606,38 @@ fn bash_timeout_shows_annotation_and_returns_to_prompt() {
 
     rho.expect_screen("rho>", SCREEN_TIMEOUT);
     rho.send_line("go");
-    // timeout=2：SIGTERM→2s→SIGKILL，总等待 ≤ ~5s。
+    // timeout=2：进程组退出即返回，总等待约为超时时间加收尾开销。
     rho.expect_screen("[status] timed_out", Duration::from_secs(8));
     // 超时结果喂回后继续请求（mock 单连接已关：第二次请求失败）——回提示符即收尾。
+    rho.expect_screen("rho>", Duration::from_secs(8));
+    std::thread::sleep(SETTLE);
+    rho.send_line("/exit");
+    assert_eq!(rho.expect_exit(Duration::from_secs(5)), 0);
+}
+
+/// bash 执行期间 Ctrl-C：取消应在进程组退出后立即返回，不能等满 SIGTERM 宽限期。
+#[test]
+fn ctrl_c_cancels_running_bash_without_stall() {
+    let server = start_mock(tool_call_response("sleep 30", 300));
+    let config = write_config(&server.base_url);
+    let mut rho = PtyRho::spawn(&config);
+
+    rho.expect_screen("rho>", SCREEN_TIMEOUT);
+    rho.send_line("go");
+    rho.expect_screen("→ bash: sleep 30", SCREEN_TIMEOUT);
+    // 工具行渲染后立刻 invoke；留出 spawn 与进入轮询循环的余量。
+    std::thread::sleep(Duration::from_millis(200));
+
+    let started = Instant::now();
+    rho.send(b"\x03");
+    rho.expect_screen("[status] interrupted", Duration::from_secs(8));
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(1500),
+        "Ctrl-C 取消耗时 {elapsed:?}，超过 1.5s：SIGTERM 后仍在等满宽限期"
+    );
+
+    // 取消结果喂回后继续请求（mock 单连接已关：第二次请求失败）——回提示符即收尾。
     rho.expect_screen("rho>", Duration::from_secs(8));
     std::thread::sleep(SETTLE);
     rho.send_line("/exit");

@@ -194,7 +194,7 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 
 `rho` 内置四个工具。工具名、描述和 JSON Schema 会发给模型；模型用 JSON 参数调用，每个调用都会在对话历史中配一条工具结果。
 
-- **`bash`** 前台执行 `bash -c <命令>`。每次调用启动新的 shell，cwd 和环境变量改动只留在当次调用内。`timeout` 可选（秒，默认 120，最大 300）；`cwd` 指定初始目录（绝对路径或相对 rho 启动目录）。stdout 与 stderr 共用同一个 pipe，只返回末尾 50,000 个 Unicode 字符，丢掉的字符数写在 `[omitted_chars]`。超时或 Ctrl-C 会终止整个进程组（SIGTERM，2 秒后 SIGKILL）。命令启动的后台进程会继续运行。
+- **`bash`** 前台执行 `bash -c <命令>`。每次调用启动新的 shell，cwd 和环境变量改动只留在当次调用内。`timeout` 可选（秒，默认 120，最大 300）；`cwd` 指定初始目录（绝对路径或相对 rho 启动目录）。stdout 与 stderr 共用同一个 pipe，只返回末尾 50,000 个 Unicode 字符，丢掉的字符数写在 `[omitted_chars]`。超时或 Ctrl-C 会终止整个进程组：先发 SIGTERM，组内进程全部退出即返回；2 秒后仍在运行的成员发 SIGKILL。命令启动的后台进程会继续运行。
 - **`read`** 返回带真实 1-based 行号的文本。每次最多读取 2,000 行、50,000 个正文字符；`offset` 是 0-based，`limit` 最大 2,000。整个文件必须是有效 UTF-8 且不含 NUL。单行超过 50,000 字符会报错，建议改用 `bash` 的 `sed`、`cut` 或 `fold`。
 - **`write`** 新建文件，并自动创建缺失的父目录。路径已存在（普通文件、目录或符号链接）时拒绝；内容不能含 NUL；按原样写入，不追加换行，也不转换行尾。
 - **`edit`** 按 `edits` 数组顺序做精确字符串替换。默认 `old_text` 必须恰好出现一次；`replace_all: true` 时替换全部匹配。文件上限 10 MiB，必须是有效 UTF-8 且不含 NUL。匹配前把 CRLF 归一化为 LF，写回时按检测到的主要行尾风格恢复。每个 edit 成功后立即写盘；后续 edit 失败时，之前的修改保留。匹配失败时，如果存在足够相似的行，会返回行号和片段。

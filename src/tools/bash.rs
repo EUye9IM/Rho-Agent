@@ -234,6 +234,9 @@ fn run_bash(command: &str, timeout: Duration, cwd: &Path, cancel: &Cancel) -> Ba
         }
     };
     let pgid = child.id() as i32;
+    // 父进程不再需要这套 stdio 配置：立即释放 pipe 写端副本，
+    // 否则写端始终开着，drain 线程只能等满 500ms 收尾窗口才返回。
+    drop(cmd);
 
     let exit_seen = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<DrainOutcome>();
@@ -322,7 +325,7 @@ fn make_pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
     }
 }
 
-/// 主线程是唯一 reaper：SIGTERM → 最多 2s → 无论直接子进程状态对 pgid 发 SIGKILL → 回收。
+/// 主线程是唯一 reaper：SIGTERM 后等进程组清空（最多 2s），仍未清空再对 pgid 发 SIGKILL。
 fn terminate_group(child: &mut Child, pgid: i32, cancel: &Cancel) -> Option<String> {
     let mut warning = match term::kill_pg(pgid, libc::SIGTERM) {
         Ok(()) => None,
@@ -333,18 +336,37 @@ fn terminate_group(child: &mut Child, pgid: i32, cancel: &Cancel) -> Option<Stri
         if cancel.state() == SignalState::Quit {
             break;
         }
+        // 回收已退出的直接子进程；组内没有成员就不必等满宽限期。
         let _ = child.try_wait();
+        if !process_group_exists(pgid) {
+            let _ = child.wait();
+            return warning;
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
-    if let Err(e) = term::kill_pg(pgid, libc::SIGKILL) {
-        let msg = format!("SIGKILL：{e}");
-        warning = Some(match warning {
-            Some(w) => format!("{w}；{msg}"),
-            None => msg,
-        });
+    if process_group_exists(pgid) {
+        if let Err(e) = term::kill_pg(pgid, libc::SIGKILL) {
+            let msg = format!("SIGKILL：{e}");
+            warning = Some(match warning {
+                Some(w) => format!("{w}；{msg}"),
+                None => msg,
+            });
+        }
     }
     let _ = child.wait();
     warning
+}
+
+/// 进程组是否还有成员；信号 0 只做存在性与权限检查。
+fn process_group_exists(pgid: i32) -> bool {
+    // SAFETY: 负 pid 表示查询进程组；信号 0 不投递。
+    if unsafe { libc::kill(-pgid, 0) } == 0 {
+        return true;
+    }
+    !matches!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    )
 }
 
 fn collect_drain(
@@ -631,7 +653,8 @@ mod tests {
             &cancel,
         );
         assert_eq!(out.end, BashEnd::Cancelled);
-        assert!(started.elapsed() < Duration::from_secs(10));
+        // 进程组收到 SIGTERM 后立即退出：取消应在宽限期内提前返回。
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

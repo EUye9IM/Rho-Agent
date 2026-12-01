@@ -140,7 +140,7 @@ completion 只定义补全协议；commands 生成候选，ui 只适配 rustylin
 
 - `bash` 命令直接执行；安全边界是运行 `rho` 的用户权限，不要把它描述成沙箱。
 - bash 的 stdout/stderr 合并到同一个 pipe，只保留末尾 50,000 个字符；`[omitted_chars]` 记录丢弃字符数。
-- 超时和取消都走进程组 SIGTERM → 2s → SIGKILL；不要只杀直接子进程。
+- 超时和取消都走进程组 SIGTERM →（组内进程全部退出即返回，最多 2s）→ SIGKILL；不要只杀直接子进程。
 - `read` / `write` / `edit` 的路径、文本校验和文件上限在工具内部；不要把这些规则漏到 `chat` 或 `render`。
 - 新增工具必须实现 `Tool` 并注册到 `ToolRegistry`；不要在 `chat` 里按工具名分支。
 
