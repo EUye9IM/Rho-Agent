@@ -1,5 +1,5 @@
 //! HTTP 基础设施：代理环境变量分流（NO_PROXY）、按 base_url 缓存 ureq::Agent、
-//! 错误体截断与读取上限、DoH 解析器接线。
+//! 错误体截断、DoH 解析器接线。
 
 use super::dns;
 use std::collections::HashMap;
@@ -11,8 +11,6 @@ use std::time::Duration;
 /// 且它同样作用于读取响应头阶段，因此不能用短超时来轮询取消标志：
 /// 上游“思考”数秒才回头是常态，短超时会把正常请求当失败。
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
-/// 单次响应体累计字节上限，防止异常上游无界堆内存。
-pub(super) const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 /// HTTP 错误体最多读取的字节数（仅供展示，之后还会按字符截断）。
 pub(super) const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
 

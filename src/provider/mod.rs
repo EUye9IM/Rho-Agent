@@ -25,7 +25,7 @@ use crate::sse::SseParser;
 use crate::tools::ToolSpec;
 use serde_json::Value;
 
-use http::{agent_for, shorten, MAX_ERROR_BODY_BYTES, MAX_RESPONSE_BYTES};
+use http::{agent_for, shorten, MAX_ERROR_BODY_BYTES};
 
 /// 流事件（worker → 主线程，经无界 mpsc）。
 /// 终态只有两种：Final（完整 Assistant 消息）或 Error；流结束标记与 finish_reason
@@ -346,7 +346,6 @@ pub fn stream_request(
     let mut acc = TurnAcc::default();
     let mut buf = [0u8; 8192];
     let mut saw_done = false;
-    let mut total_bytes: u64 = 0;
 
     'stream: loop {
         if stop() {
@@ -376,24 +375,10 @@ pub fn stream_request(
                 return;
             }
         };
-        total_bytes += n as u64;
-        if total_bytes > MAX_RESPONSE_BYTES {
-            send_error(
-                &tx,
-                format!("响应体超过上限（{} 字节），已终止", MAX_RESPONSE_BYTES),
-            );
-            return;
-        }
         if stop() {
             return;
         }
-        let payloads = match parser.feed(&buf[..n]) {
-            Ok(payloads) => payloads,
-            Err(e) => {
-                send_error(&tx, e);
-                return;
-            }
-        };
+        let payloads = parser.feed(&buf[..n]);
         match drain_payloads(&adapter, &mut acc, &tx, payloads) {
             PayloadOutcome::Continue => {}
             PayloadOutcome::Done => {
