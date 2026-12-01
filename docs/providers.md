@@ -8,7 +8,8 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 - `[models."<provider>/<model>".thinking]`：思考档位片段，请求时顶层合并进 body，形状由供应商决定。
 
 内置配置面向 DeepSeek，两个文件同时是 DeepSeek 的写法样例：`src/config/default.toml`（内置源）
-与 `rho --init` 写出的配置文件内容一致。
+与 `rho --init` 写出的配置文件内容一致。其他 `openai_chat` 供应商用外部配置接入，
+写法见下文 BigModel 一节。
 
 ## 上游文档
 
@@ -19,6 +20,9 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 | 多轮对话拼接 | https://api-docs.deepseek.com/zh-cn/guides/multi_round_chat |
 | 上下文硬盘缓存（缓存命中字段） | https://api-docs.deepseek.com/zh-cn/guides/kv_cache |
 | Responses API 兼容 | https://api-docs.deepseek.com/zh-cn/guides/responses_api |
+| BigModel Chat Completions | https://docs.bigmodel.cn/api-reference/模型-api/对话补全 |
+| BigModel 思考模式（交错/保留式思考与 `reasoning_content` 回传） | https://docs.bigmodel.cn/cn/guide/capabilities/thinking-mode |
+| BigModel 模型与上下文窗口 | https://docs.bigmodel.cn/cn/guide/start/model-overview |
 
 ## Chat Completions：rho 发出的字段
 
@@ -80,12 +84,62 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 参数形状重写档位表；给 OpenAI 推理模型使用时只保留 `reasoning_effort`（`thinking` 是 DeepSeek
 的私有字段，OpenAI 会按未知参数拒绝）。
 
+## BigModel（智谱 GLM）
+
+同一 `openai_chat` 协议族，用外部配置接入。外部配置完全替换内置配置，下面的例子只列供应商
+与模型，其他顶层字段按需补齐：
+
+```toml
+[providers.bigmodel]
+protocol = "openai_chat"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+
+[providers.bigmodel.auth]
+headers = { Authorization = "Bearer ${BIGMODEL_API_KEY}" }
+
+[providers.bigmodel.compat]
+# GLM 的“交错思考 + 工具”要求历史 reasoning_content 随请求回传。
+echo_reasoning = true
+
+[models."bigmodel/glm-5.3"]
+context_window = 1000000
+thinking_default = "high"
+
+[models."bigmodel/glm-5.3".thinking]
+low  = { thinking = { type = "enabled" }, reasoning_effort = "low" }
+high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
+max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+```
+
+- GLM-5.3 与 GLM-5.3-Flash 的上下文窗口是 1M，始终开启思考；档位只配 `low` / `high` / `max`，
+  `reasoning_effort` 也只接受这三个值。GLM-5.3-Flash 的模型 id 是 `bigmodel/glm-5.3-flash`，
+  档位表与 GLM-5.3 相同。
+- 旧模型（如 GLM-4.5-Air，128K 上下文）只用 `thinking.type`，不配 `reasoning_effort`：
+
+  ```toml
+  [models."bigmodel/glm-4.5-air"]
+  context_window = 128000
+  thinking_default = "high"
+
+  [models."bigmodel/glm-4.5-air".thinking]
+  off  = { thinking = { type = "disabled" } }
+  high = { thinking = { type = "enabled" } }
+  ```
+
+  切换模型只改配置，不需要改代码。
+- 流式用量：上游文档里的字段是 `stream_options.chunk_include_usage`；rho 按 OpenAI 标准发
+  `stream_options.include_usage`，GLM 默认在最后一个数据块返回 `usage`，缓存命中仍是
+  `prompt_tokens_details.cached_tokens`，状态栏可以正常读取。
+- `finish_reason` 另外会出现 `sensitive`、`network_error`、`model_context_window_exceeded`，
+  当前统一归入 `Other`。
+
 ## 状态栏用量的来源
 
 用量只出现在流式响应的 `usage` 字段里；供应商返回 usage 时状态栏显示用量与命中率段。
 
-- Chat Completions：请求恒带 `stream_options.include_usage`，最后一个 `choices: []` 的 chunk 带
-  `usage`；状态栏取该请求的 `total_tokens` 与 `context_window` 的比值，命中率取
+- Chat Completions：请求恒带 `stream_options.include_usage`；usage 随最后一个 chunk 到达
+  （OpenAI 标准是 `choices` 为空的独立 chunk，BigModel 是带 `finish_reason` 的最后一块）。
+  状态栏取该请求的 `total_tokens` 与 `context_window` 的比值，命中率取
   `prompt_cache_hit_tokens（或 cached_tokens）/ prompt_tokens`。
 - Responses：`response.completed` 的 `response.usage` 提供 `input_tokens` / `output_tokens` /
   `total_tokens`，缓存命中在 `input_tokens_details.cached_tokens`。
