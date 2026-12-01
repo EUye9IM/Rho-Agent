@@ -136,7 +136,7 @@ Every turn ends with one dim line:
 | `#3` | The turn number: how many user inputs this session has handled. `/clear` resets the history, so the next turn is `#1` again. |
 | model id | The active model (`/model` switch applies to the next turn). |
 | thinking level | The active level; omitted when the model declares no levels. |
-| `53%` | Prompt-cache hit rate: cached input tokens over input tokens. Omitted when the provider reports no cache statistics (`compat.stream_usage = false`, or a gateway that does not send `usage`). |
+| `53%` | Prompt-cache hit rate: cached input tokens over input tokens. Omitted when the provider reports no cache statistics (for example a gateway that does not send `usage`). |
 | `12.4k/1M (1.2%)` | Tokens used by the last completed request of the turn over the model's `context_window`. `上下文 —` when the turn produced no completed request. |
 
 Failed and cancelled turns also end with a status line, using the last completed request of that turn (or `上下文 —` if the turn was cancelled before any request finished). Slash commands, `/exit`, Ctrl-D and the second Ctrl-C do not print one. Token counts use `k`/`M` units above a thousand.
@@ -167,7 +167,6 @@ headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
 # Non-standard behavior of this provider. Everything here defaults to the OpenAI
 # standard; the built-in config turns on what DeepSeek needs.
 echo_reasoning    = true                         # echo reasoning_content back with tool-enabled requests
-stream_usage      = true                         # send stream_options.include_usage (default true)
 
 [models."deepseek/deepseek-v4-pro"]
 context_window   = 1000000
@@ -186,7 +185,7 @@ Rules worth knowing:
 - Model ids are global and must carry a provider prefix (`deepseek/deepseek-v4-pro`); the prefix must match a declared provider. The upstream `model` field defaults to the part after the first `/`.
 - `protocol` accepts `openai_chat` (Chat Completions, `/chat/completions`) or `openai_responses` (Responses, `/responses`). The Responses adapter maps history to `input` items.
 - `${VAR}` in auth headers is expanded per provider. A missing variable marks that provider unavailable; other providers keep working, unless that provider was explicitly requested.
-- `compat` holds wire-format differences from the OpenAI standard, per provider: `echo_reasoning` sends `reasoning_content` back with history (OpenAI reasoning models return no chain-of-thought and have no such field), `stream_usage` requests `stream_options.include_usage` so the status line has usage data. Omitting the section means OpenAI-standard behavior; the built-in DeepSeek config enables the first two.
+- `compat` holds wire-format differences from the OpenAI standard, per provider: `echo_reasoning` sends `reasoning_content` back with history (OpenAI reasoning models return no chain-of-thought and have no such field). Omitting the section means OpenAI-standard behavior; the built-in DeepSeek config enables `echo_reasoning`.
 - Thinking levels are JSON object fragments merged into the top level of the request body. Level names are yours to choose.
 - `/compact` replaces every turn older than `compact.keep_turns` with one checkpoint message, produced by a request shaped like a normal turn: a copy of that history slice plus `compact.prompt` as the final user message. Tool results and assistant text are trimmed in that copy so the request fits the window; the history itself changes only when a summary comes back. A failed, empty or cancelled compaction leaves the history untouched.
 - `dns` lists optional DoH endpoints used first, in order; the system resolver takes over only when every endpoint fails. The endpoint host must be an IP literal (`https://223.5.5.5/dns-query`; IPv6 uses `https://[2400:3200::1]/dns-query`). Answers are cached for their TTL. Android/Termux has no `/etc/resolv.conf`, so musl static builds rely on this entry to resolve names.

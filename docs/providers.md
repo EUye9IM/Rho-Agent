@@ -28,7 +28,7 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 | `messages` | 历史原样映射：`system` / `user` / `assistant` / `tool`；assistant 的 `content` 在纯工具调用时为 `null`，`tool_calls` 用 `id` + `type: "function"`；`Msg::Summary`（`/compact` 的检查点）映射为 `system` |
 | `stream` | 恒为 `true` |
 | `tools` | 内置四个工具的 `ToolSpec` 映射为 `function` 数组，每个请求都带 |
-| `stream_options.include_usage` | `compat.stream_usage = true`（默认）时发送 |
+| `stream_options.include_usage` | 恒为 `true` |
 | thinking 片段 | 当前档位对应的 JSON 对象浅合并到顶层（如 `thinking` / `reasoning_effort`） |
 | `reasoning_content`（assistant 消息内） | `compat.echo_reasoning = true` 且该轮有思考内容时写入 |
 | 压缩请求（`/compact`） | 与普通回合同形：历史前缀的副本 + 末尾一条 `compact.prompt`（`user`），`tools` 照旧，thinking 片段不发送 |
@@ -43,7 +43,7 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 | 思维链返回 | 推理模型不返回思维链文本，只在 usage 里给 `completion_tokens_details.reasoning_tokens` | 返回 `reasoning_content`，与 `content` 同级 | 流式累积并渲染；Chat Completions 同时接受 `reasoning_content` 与 `reasoning` 两个字段名 |
 | 思维链回传 | 无该字段 | 请求带 `tools` 时，历史轮次的 `reasoning_content` 随请求回传并被拼进上下文 | `compat.echo_reasoning = true` 时序列化进 assistant 消息，内置 DeepSeek 打开 |
 | 缓存命中统计 | `usage.prompt_tokens_details.cached_tokens` | `usage.prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` | 先读 `prompt_tokens_details.cached_tokens`，回退 `prompt_cache_hit_tokens`；状态栏的命中率取 `命中 / 输入` |
-| 流式用量 | `stream_options.include_usage`，usage 在 `choices` 为空的末尾 chunk | 同标准字段；打开后每个块都带 `usage` 字段，除最后一块外均为 `null` | 解析前先判 `choices`，逐块读取非空 usage |
+| 流式用量 | `stream_options.include_usage`，usage 在 `choices` 为空的末尾 chunk | 同标准字段；每个块都带 `usage` 字段，除最后一块外均为 `null` | 解析前先判 `choices`，逐块读取非空 usage |
 | 采样参数 | `temperature` / `top_p` / `presence_penalty` / `frequency_penalty` 生效 | 思考模式下 `temperature`、`presence_penalty`、`frequency_penalty` 接受但不生效；`top_p` 在 `deepseek-flash` 只在思考模式下生效（取值 0.95–1.0），在 `deepseek-v4-pro` 的思考模式下取固定值（启用工具调用时 0.95） | 请求体不包含这些字段，实际行为由供应商默认值决定 |
 | 结束标记 | `data: [DONE]` | 同标准 | `[DONE]` 作为流结束；`finish_reason` 的提交资格在 worker 内判定 |
 
@@ -54,16 +54,14 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 
 ```toml
 [providers.deepseek.compat]
-echo_reasoning    = true   # 带 tools 的请求回传 reasoning_content
-stream_usage      = true   # 发 stream_options.include_usage（默认即 true）
+echo_reasoning = true   # 带 tools 的请求回传 reasoning_content
 ```
 
 | 开关 | 默认 | 打开后的效果 | 生效位置 |
 |---|---|---|---|
 | `echo_reasoning` | `false` | assistant 消息带 `reasoning_content` | `provider::openai` 的 `build_body` |
-| `stream_usage` | `true` | 请求带 `stream_options.include_usage`，状态栏才有用量与命中率 | 同上（请求体尾部） |
 
-两项开关只作用于 `openai_chat`：`openai_responses` 的适配器不使用这些开关，用量来自 `response.completed` 的 `usage`。
+`echo_reasoning` 只作用于 `openai_chat`：`openai_responses` 的适配器不使用该开关。
 
 ## 思考档位片段
 
@@ -84,9 +82,9 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 
 ## 状态栏用量的来源
 
-用量只出现在流式响应的 `usage` 字段里；`compat.stream_usage` 打开时状态栏显示用量与命中率段。
+用量只出现在流式响应的 `usage` 字段里；供应商返回 usage 时状态栏显示用量与命中率段。
 
-- Chat Completions：`stream_options.include_usage` 打开后，最后一个 `choices: []` 的 chunk 带
+- Chat Completions：请求恒带 `stream_options.include_usage`，最后一个 `choices: []` 的 chunk 带
   `usage`；状态栏取该请求的 `total_tokens` 与 `context_window` 的比值，命中率取
   `prompt_cache_hit_tokens（或 cached_tokens）/ prompt_tokens`。
 - Responses：`response.completed` 的 `response.usage` 提供 `input_tokens` / `output_tokens` /

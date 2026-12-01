@@ -135,7 +135,7 @@ rho --init           # 生成默认配置文件到 ~/.config/rho/config.toml
 | `#3` | 轮次：本次会话处理过多少条用户输入。`/clear` 重置历史，下一条输入重新算作 `#1`。 |
 | 模型 | 当前生效的模型（`/model` 切换后从下一个回合生效）。 |
 | 思考档位 | 当前档位；模型未声明档位表时省去该段。 |
-| `53%` | 提示缓存命中率：命中的输入 token 占输入 token 的比例。供应商不提供缓存统计时省去该段（`compat.stream_usage = false`，或网关不返回 `usage`）。 |
+| `53%` | 提示缓存命中率：命中的输入 token 占输入 token 的比例。供应商不提供缓存统计时省去该段（例如网关不返回 `usage`）。 |
 | `12.4k/1M (1.2%)` | 本回合最后一次完成的请求所用 token / 模型的 `context_window`。本回合没有任何完成的请求时显示 `上下文 —`。 |
 
 失败与取消的回合同样有状态栏，用量取该回合最后一次完成请求；本回合第一个请求就被取消时显示 `上下文 —`。斜杠命令、`/exit`、Ctrl-D、第二次 Ctrl-C 不打印状态栏。token 数超过一千时用 `k`/`M` 压缩。
@@ -166,7 +166,6 @@ headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
 # 该供应商与 OpenAI 标准不一致的线上格式。这里每一项默认都是 OpenAI 行为，
 # 内置配置只为 DeepSeek 打开它需要的几项。
 echo_reasoning    = true                         # 带 tools 的请求回传 reasoning_content
-stream_usage      = true                         # 发送 stream_options.include_usage（默认开启）
 
 [models."deepseek/deepseek-v4-pro"]
 context_window   = 1000000
@@ -186,7 +185,7 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 - `protocol` 支持 `openai_chat`（Chat Completions，`/chat/completions`）与 `openai_responses`（Responses，`/responses`）；后者把历史映射为 `input` items。
 - 认证 header 中的 `${VAR}` 在选择供应商时逐个展开：变量缺失只让该供应商不可用，不影响其他供应商——除非该供应商是被显式指定的。
 - 思考档位的值是 JSON 对象片段，请求时顶层合并进 body；档位名由配置自定义。
-- `compat` 按供应商声明与 OpenAI 标准的差异：`echo_reasoning` 把 `reasoning_content` 随历史回传（OpenAI 推理模型不返回思维链，也没这个字段），`stream_usage` 请求 `stream_options.include_usage` 让状态栏拿到用量。省略整段即 OpenAI 标准行为；内置 DeepSeek 配置打开了前两项。
+- `compat` 按供应商声明与 OpenAI 标准的差异：`echo_reasoning` 把 `reasoning_content` 随历史回传（OpenAI 推理模型不返回思维链，也没这个字段）。省略整段即 OpenAI 标准行为；内置 DeepSeek 配置打开了 `echo_reasoning`。
 - `/compact` 把早于 `compact.keep_turns` 的轮次换成一条检查点消息，请求形状与普通回合同形：真实历史前缀的副本 + 末尾一条 `compact.prompt`。副本里的工具结果与正文会按上限裁剪以保证请求塞得进窗口，历史本身只在摘要成功返回时才改写；失败、空回复或取消都不改动历史。
 - `dns` 是可选的 DoH 端点列表，配置后按声明顺序优先解析，端点全部失败才回退系统解析器；端点主机必须是 IP 字面量（形如 `https://223.5.5.5/dns-query`，IPv6 写成 `https://[2400:3200::1]/dns-query`）。成功结果按应答 TTL 缓存。Android/Termux 没有 `/etc/resolv.conf`，musl 静态构建的域名解析依赖这一项。
 - 校验严格：未知字段、悬空引用、缺失必填字段直接拒绝启动（退出码 2，并给出配置路径；TOML 语法错误另带行号）。

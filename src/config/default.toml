@@ -62,7 +62,6 @@ headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
 # 非标准行为：DeepSeek 带 tools 的请求要回传 reasoning_content。
 # 换到 OpenAI 时删除这一项或改回 false。
 echo_reasoning = true
-stream_usage = true
 
 [models."deepseek/deepseek-flash"]
 context_window = 1000000

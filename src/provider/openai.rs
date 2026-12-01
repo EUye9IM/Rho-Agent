@@ -13,8 +13,7 @@ pub struct OpenAiChatAdapter {
 }
 
 impl OpenAiChatAdapter {
-    /// echo_reasoning：`reasoning_content` 随历史回传；
-    /// stream_usage：请求 `stream_options.include_usage`。
+    /// echo_reasoning：`reasoning_content` 随历史回传。
     pub fn new(compat: CompatConfig) -> Self {
         Self { compat }
     }
@@ -106,9 +105,8 @@ impl ProviderAdapter for OpenAiChatAdapter {
         });
         // 输出上限交给供应商默认值。
 
-        if self.compat.stream_usage {
-            body["stream_options"] = json!({ "include_usage": true });
-        }
+        // 流式用量是 OpenAI 标准字段，每个请求都带上，状态栏据此显示用量与命中率。
+        body["stream_options"] = json!({ "include_usage": true });
         if let Some(fragment) = thinking {
             merge_thinking(&mut body, fragment);
         }
@@ -240,12 +238,9 @@ fn finish_reason(reason: &str) -> FinishReason {
 mod tests {
     use super::*;
 
-    /// 测试用 compat：只改需要覆盖的开关，其余保持 OpenAI 标准默认。
-    fn compat(echo_reasoning: bool, stream_usage: bool) -> CompatConfig {
-        CompatConfig {
-            echo_reasoning,
-            stream_usage,
-        }
+    /// 测试用 compat：只改需要覆盖的开关。
+    fn compat(echo_reasoning: bool) -> CompatConfig {
+        CompatConfig { echo_reasoning }
     }
 
     fn provider() -> Provider {
@@ -259,7 +254,7 @@ mod tests {
 
     #[test]
     fn endpoint_trims_slash() {
-        let a = OpenAiChatAdapter::new(compat(false, true));
+        let a = OpenAiChatAdapter::new(compat(false));
         assert_eq!(
             a.endpoint(&provider()),
             "https://api.example.com/chat/completions"
@@ -268,7 +263,7 @@ mod tests {
 
     #[test]
     fn body_omits_output_limit() {
-        let a = OpenAiChatAdapter::new(compat(false, true));
+        let a = OpenAiChatAdapter::new(compat(false));
         let model = Model {
             api_model: None,
             context_window: 1,
@@ -282,7 +277,7 @@ mod tests {
 
     #[test]
     fn body_maps_messages_and_thinking() {
-        let a = OpenAiChatAdapter::new(compat(true, true));
+        let a = OpenAiChatAdapter::new(compat(true));
         let model = Model {
             api_model: None,
             context_window: 1,
@@ -322,7 +317,7 @@ mod tests {
 
     #[test]
     fn parses_usage_from_empty_choices_chunk() {
-        let a = OpenAiChatAdapter::new(compat(false, true));
+        let a = OpenAiChatAdapter::new(compat(false));
         let mut acc = TurnAcc::default();
         let chunk = json!({
             "choices": [],
@@ -367,8 +362,8 @@ mod tests {
     }
 
     #[test]
-    fn stream_usage_can_be_disabled() {
-        let a = OpenAiChatAdapter::new(compat(false, false));
+    fn stream_usage_is_always_requested() {
+        let a = OpenAiChatAdapter::new(compat(false));
         let model = Model {
             api_model: None,
             context_window: 1,
@@ -376,12 +371,12 @@ mod tests {
             thinking: Default::default(),
         };
         let body = a.build_body(&[], &model, "p/m", None, &[]);
-        assert!(body.get("stream_options").is_none());
+        assert_eq!(body["stream_options"]["include_usage"], true);
     }
 
     #[test]
     fn parses_text_and_tool_calls() {
-        let a = OpenAiChatAdapter::new(compat(false, true));
+        let a = OpenAiChatAdapter::new(compat(false));
         let mut acc = TurnAcc::default();
         let chunk = json!({
             "choices": [{

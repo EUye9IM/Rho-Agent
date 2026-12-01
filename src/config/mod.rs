@@ -86,7 +86,7 @@ pub struct AuthConfig {
     pub headers: OrderedMap<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompatConfig {
     /// 非标准：把 `reasoning_content` 随历史回传。
@@ -94,23 +94,6 @@ pub struct CompatConfig {
     /// 内置 DeepSeek 配置打开它（带 tools 的请求按 DeepSeek 文档回传思考内容）。
     #[serde(default)]
     pub echo_reasoning: bool,
-    /// Chat Completions 请求 `stream_options.include_usage`；默认开启。
-    /// 不支持的供应商可设为 false，此时上游不返回用量，状态栏没有用量与命中率段。
-    #[serde(default = "default_true")]
-    pub stream_usage: bool,
-}
-
-impl Default for CompatConfig {
-    fn default() -> Self {
-        Self {
-            echo_reasoning: false,
-            stream_usage: true,
-        }
-    }
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -514,10 +497,8 @@ mod tests {
         let cfg = load_str(BUILTIN_TOML, "t").unwrap();
         let deepseek = &cfg.providers["deepseek"];
         assert!(deepseek.compat.echo_reasoning);
-        assert!(deepseek.compat.stream_usage);
-        // CompatConfig 默认值保持 OpenAI 标准：不回传思考内容、带流式用量。
+        // CompatConfig 默认保持 OpenAI 标准：不回传思考内容。
         assert!(!CompatConfig::default().echo_reasoning);
-        assert!(CompatConfig::default().stream_usage);
     }
 
     #[test]
