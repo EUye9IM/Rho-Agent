@@ -143,7 +143,7 @@ Failed and cancelled turns also end with a status line, using the last completed
 
 ## Configuration
 
-The built-in config ships DeepSeek (`deepseek/deepseek-flash`, `deepseek/deepseek-v4-pro`). A user config must be self-contained:
+The built-in config ships DeepSeek (`deepseek/deepseek-flash`, `deepseek/deepseek-v4-pro`) and BigModel (`bigmodel/glm-5.3`, `bigmodel/glm-5.3-flash`). When `default_provider` and `default_model` are omitted, the first provider in declaration order with all auth variables set wins; DeepSeek is declared first. A user config must be self-contained:
 
 ```toml
 default_provider = "deepseek"

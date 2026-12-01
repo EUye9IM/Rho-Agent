@@ -7,9 +7,11 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 - `[providers.<id>.compat]`：非标准的线上字段差异，逐项开关（见下文）。
 - `[models."<provider>/<model>".thinking]`：思考档位片段，请求时顶层合并进 body，形状由供应商决定。
 
-内置配置面向 DeepSeek，两个文件同时是 DeepSeek 的写法样例：`src/config/default.toml`（内置源）
-与 `rho --init` 写出的配置文件内容一致。其他 `openai_chat` 供应商用外部配置接入，
-写法见下文 BigModel 一节。
+内置源是 `src/config/default.toml`（与 `rho --init` 写出的配置文件内容一致），包含 DeepSeek
+与 BigModel（`deepseek/deepseek-flash`、`deepseek/deepseek-v4-pro`、`bigmodel/glm-5.3`、
+`bigmodel/glm-5.3-flash`）。省略 `default_provider` 与 `default_model` 时，按 `[providers.*]`
+的声明顺序选第一个认证变量齐全的供应商，DeepSeek 声明在前。其他 `openai_chat` 供应商同样用
+外部配置接入，写法见下文 BigModel 一节。
 
 ## 上游文档
 
@@ -86,8 +88,9 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 
 ## BigModel（智谱 GLM）
 
-同一 `openai_chat` 协议族，用外部配置接入。外部配置完全替换内置配置，下面的例子只列供应商
-与模型，其他顶层字段按需补齐：
+同一 `openai_chat` 协议族，内置配置已经包含该供应商，设置了 `BIGMODEL_API_KEY` 后即可用
+`/provider bigmodel` 切换。外部配置完全替换内置配置，下面的例子只列供应商与模型，
+其他顶层字段按需补齐：
 
 ```toml
 [providers.bigmodel]

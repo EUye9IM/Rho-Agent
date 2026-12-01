@@ -492,13 +492,22 @@ mod tests {
     }
 
     #[test]
-    fn builtin_deepseek_enables_non_standard_compat() {
-        // 内置配置是 DeepSeek 专用：回传思考内容，且 OpenAI 标准默认值不被偷改。
+    fn builtin_providers_enable_non_standard_compat() {
+        // 内置配置里的 DeepSeek 与 BigModel 都要求带 tools 的请求回传思考内容；
+        // OpenAI 标准默认值不被偷改。
         let cfg = load_str(BUILTIN_TOML, "t").unwrap();
-        let deepseek = &cfg.providers["deepseek"];
-        assert!(deepseek.compat.echo_reasoning);
-        // CompatConfig 默认保持 OpenAI 标准：不回传思考内容。
+        assert!(cfg.providers["deepseek"].compat.echo_reasoning);
+        assert!(cfg.providers["bigmodel"].compat.echo_reasoning);
+        assert!(cfg.models.contains_key("bigmodel/glm-5.3"));
+        assert!(cfg.models.contains_key("bigmodel/glm-5.3-flash"));
         assert!(!CompatConfig::default().echo_reasoning);
+    }
+
+    #[test]
+    fn builtin_config_leaves_selection_implicit() {
+        let cfg = load_str(BUILTIN_TOML, "t").unwrap();
+        assert!(cfg.default_provider.is_none());
+        assert!(cfg.default_model.is_none());
     }
 
     #[test]

@@ -142,7 +142,7 @@ rho --init           # 生成默认配置文件到 ~/.config/rho/config.toml
 
 ## 配置
 
-内置配置包含 DeepSeek（`deepseek/deepseek-flash`、`deepseek/deepseek-v4-pro`）。用户配置必须自包含：
+内置配置包含 DeepSeek 与 BigModel（`deepseek/deepseek-flash`、`deepseek/deepseek-v4-pro`、`bigmodel/glm-5.3`、`bigmodel/glm-5.3-flash`）。省略 `default_provider` 与 `default_model` 时，按 `[providers.*]` 的声明顺序选第一个认证变量齐全的供应商，DeepSeek 声明在前。用户配置必须自包含：
 
 ```toml
 default_provider = "deepseek"

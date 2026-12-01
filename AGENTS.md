@@ -14,7 +14,7 @@
 - Rust 2021
 - 单 crate、单二进制
 - 阻塞 I/O + 线程，**不使用 async runtime**
-- 默认 DeepSeek；`protocol` 支持 `openai_chat` 与 `openai_responses`，供应商/模型/thinking 由 TOML 配置驱动
+- 内置配置包含 DeepSeek 与 BigModel，省略 `default_provider` / `default_model` 时按声明顺序选择（DeepSeek 在前）；`protocol` 支持 `openai_chat` 与 `openai_responses`，供应商/模型/thinking 由 TOML 配置驱动
 - 内置 `bash` / `read` / `write` / `edit` 四个工具；bash 直接执行命令，带超时和进程组清理
 - 分发目标是 Linux musl 静态二进制（x86_64 为主）
 

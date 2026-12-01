@@ -1,4 +1,8 @@
-default_provider = "deepseek"
+# 默认选择：两项都省略时，按 [providers.*] 的声明顺序选第一个认证变量齐全的供应商，
+# 模型取该供应商声明顺序里的第一个（内置配置里 deepseek 在前）。
+# 取消注释可固定默认值；两项同时存在时 default_model 优先。
+# default_provider = "deepseek"
+# default_model = "deepseek/deepseek-flash"
 max_tool_steps = 100
 # 指定 DoH 解析器时取消注释：配置后按声明顺序优先解析，全部失败才回退系统解析器。
 # 端点主机写 IP 字面量。
@@ -79,6 +83,36 @@ thinking_default = "high"
 
 [models."deepseek/deepseek-v4-pro".thinking]
 off = { thinking = { type = "disabled" } }
+low = { thinking = { type = "enabled" }, reasoning_effort = "low" }
+high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
+max = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+
+[providers.bigmodel]
+protocol = "openai_chat"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+
+[providers.bigmodel.auth]
+headers = { Authorization = "Bearer ${BIGMODEL_API_KEY}" }
+
+[providers.bigmodel.compat]
+# 非标准行为：GLM 的“交错思考 + 工具”要求回传历史 reasoning_content。
+echo_reasoning = true
+
+[models."bigmodel/glm-5.3"]
+context_window = 1000000
+thinking_default = "high"
+
+[models."bigmodel/glm-5.3".thinking]
+# GLM-5.3 系列始终开启思考，不配 off 档。
+low = { thinking = { type = "enabled" }, reasoning_effort = "low" }
+high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
+max = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+
+[models."bigmodel/glm-5.3-flash"]
+context_window = 1000000
+thinking_default = "high"
+
+[models."bigmodel/glm-5.3-flash".thinking]
 low = { thinking = { type = "enabled" }, reasoning_effort = "low" }
 high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
 max = { thinking = { type = "enabled" }, reasoning_effort = "max" }
