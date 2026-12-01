@@ -40,7 +40,7 @@ rho 要做一个运行在资源受限 Linux 设备上的本地 agent：单二进
 curl -fsSL https://raw.githubusercontent.com/EUye9IM/Rho-Agent/master/install.sh | sh
 ```
 
-安装 nightly（`dev` 分支的滚动构建）：
+安装 nightly（`master` 分支的滚动构建）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EUye9IM/Rho-Agent/master/install.sh | sh -s -- --nightly
@@ -213,7 +213,7 @@ cargo fmt --all --check
 cargo test --all-targets --locked
 ```
 
-CI 在每次 push 到 `master` 或 `dev`、以及每个 PR 上，用 stable Rust 跑格式检查、clippy 和测试。测试使用本地 mock：协议层用 `TcpListener` 手写本地 SSE mock，REPL/agent loop 用脚本化的 `Ui` 实现驱动真实主循环。`term.rs` 里从信号到记录这一段，以及真实终端交互，由 PTY 集成测试覆盖（openpty 驱动真实二进制，屏幕断言走 vt100 网格）。
+CI 在每次 push 到 `master`、每个目标为 `master` 的 PR、以及每个 `v*` tag 上，用 stable Rust 跑格式检查、clippy 和测试。测试使用本地 mock：协议层用 `TcpListener` 手写本地 SSE mock，REPL/agent loop 用脚本化的 `Ui` 实现驱动真实主循环。`term.rs` 里从信号到记录这一段，以及真实终端交互，由 PTY 集成测试覆盖（openpty 驱动真实二进制，屏幕断言走 vt100 网格）。
 
 ## 许可
 

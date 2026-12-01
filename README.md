@@ -40,7 +40,7 @@ Install the latest stable musl release to `~/.local/bin` (`x86_64` and `aarch64`
 curl -fsSL https://raw.githubusercontent.com/EUye9IM/Rho-Agent/master/install.sh | sh
 ```
 
-Install the nightly build (a rolling build from the `dev` branch):
+Install the nightly build (a rolling build from the `master` branch):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EUye9IM/Rho-Agent/master/install.sh | sh -s -- --nightly
@@ -214,7 +214,7 @@ cargo fmt --all --check
 cargo test --all-targets --locked
 ```
 
-CI runs formatting, clippy and tests on stable Rust, on every push to `master` or `dev` and every pull request. Tests run against local mocks: protocol tests use a hand-written local SSE mock over `TcpListener`, and the REPL/agent-loop tests drive the real loop with a scripted `Ui` implementation. The signal → record path of `term.rs` and live terminal behaviour are covered by PTY integration tests that drive the real binary through a pty and assert on the parsed screen grid.
+CI runs formatting, clippy and tests on stable Rust, on every push to `master`, every pull request targeting `master`, and every `v*` tag. Tests run against local mocks: protocol tests use a hand-written local SSE mock over `TcpListener`, and the REPL/agent-loop tests drive the real loop with a scripted `Ui` implementation. The signal → record path of `term.rs` and live terminal behaviour are covered by PTY integration tests that drive the real binary through a pty and assert on the parsed screen grid.
 
 ## License
 
