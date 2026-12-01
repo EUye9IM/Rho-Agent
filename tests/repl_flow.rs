@@ -46,7 +46,6 @@ base_url = "http://127.0.0.1:1"
 
 [models."mock/m"]
 context_window = 1000
-max_output = 100
 "#,
     )
 }
@@ -62,7 +61,6 @@ base_url = "http://127.0.0.1:2"
 
 [models."mock/m"]
 context_window = 1000
-max_output = 100
 thinking_default = "high"
 
 [models."mock/m".thinking]
@@ -71,7 +69,6 @@ high = { thinking = { type = "enabled" } }
 
 [models."mock/n"]
 context_window = 1000
-max_output = 100
 thinking_default = "high"
 
 [models."mock/n".thinking]
@@ -80,7 +77,6 @@ high = { thinking = { type = "enabled" } }
 
 [models."other/m2"]
 context_window = 1000
-max_output = 100
 "#;
 
 #[test]
@@ -237,11 +233,9 @@ headers = { Authorization = "Bearer ${RHO_MISSING_KEY_FOR_TEST}" }
 
 [models."mock/m"]
 context_window = 1000
-max_output = 100
 
 [models."other/m2"]
 context_window = 1000
-max_output = 100
 "#,
     );
     let err = s.switch_model("other/m2").unwrap_err();
@@ -262,7 +256,6 @@ base_url = "http://127.0.0.1:2"
 
 [models."mock/m"]
 context_window = 1000
-max_output = 100
 "#,
     );
     assert_eq!(s.selection().provider_id, "mock");
@@ -287,11 +280,9 @@ base_url = "http://127.0.0.1:2"
 
 [models."a/m1"]
 context_window = 1000
-max_output = 100
 
 [models."mock/m"]
 context_window = 1000
-max_output = 100
 "#,
     );
     assert_eq!(s.selection().model_id, "mock/m");
@@ -321,7 +312,6 @@ headers = { Authorization = "Bearer ${RHO_MISSING_KEY_FOR_TEST}" }
 
 [models."mock/m"]
 context_window = 1000
-max_output = 100
 "#,
         ),
         &cancel,
@@ -440,7 +430,6 @@ base_url = "http://127.0.0.1:1"
 
 [models."mock/a"]
 context_window = 1000
-max_output = 100
 thinking_default = "low"
 
 [models."mock/a".thinking]
@@ -449,7 +438,6 @@ high = { thinking = { type = "enabled" } }
 
 [models."mock/b"]
 context_window = 1000
-max_output = 100
 thinking_default = "medium"
 
 [models."mock/b".thinking]

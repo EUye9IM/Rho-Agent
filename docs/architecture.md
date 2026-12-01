@@ -74,10 +74,9 @@ src/
                  （Android/Termux 等系统解析器不可用的环境靠它解析域名）
     openai.rs    openai_chat：/chat/completions、messages、reasoning_content
                  （echo_reasoning 构造时注入）、`[DONE]` 结束标记、
-                 输出上限字段按 legacy_max_tokens 选 max_tokens / max_completion_tokens、
                  usage 解析（含 stream_options.include_usage 与缓存命中字段）
     openai_responses.rs
-                 openai_responses：/responses、input items、max_output_tokens、
+                 openai_responses：/responses、input items、
                  function_call / function_call_output、reasoning summary 与最终 response 事件
   sse.rs         SSE 行解析器（纯函数，可夹具测试；单行有字节上限，完整行与未终结残留同样适用）
   tools/         工具中间层与内置工具：
@@ -174,7 +173,7 @@ trait ProviderAdapter: Send + Sync {
     fn parse_chunk(&self, chunk: &Value, acc: &mut TurnAcc) -> ChunkOutcome;
 }
 // 适配器按 Provider 构造（adapter_for(&Provider) -> Result<Arc<dyn ProviderAdapter>, String>）：
-// compat 开关（echo_reasoning / stream_usage / legacy_max_tokens）构造时整份注入；Session 长期持有 Arc，每轮 clone 一份按值传给 worker
+// compat 开关（echo_reasoning / stream_usage）构造时整份注入；Session 长期持有 Arc，每轮 clone 一份按值传给 worker
 // （thread::spawn + detach 取消语义需 'static，不能借引用）；/provider 切换时重建。
 // Protocol::parse 决定 openai_chat / openai_responses；未知协议返回可展示的 Err。
 ```
@@ -255,10 +254,10 @@ loop {
 - **单会话持久化**：`Session` 默认不持有存储（构造会话不接触文件系统），`main` 用 `with_store(path)` 注入 `$XDG_STATE_HOME/rho/session.json`（未设置时为 `$HOME/.local/state/rho/session.json`）。写入点是「历史回到合法边界」：`turn_inner` 的 push `Msg::User` 之后、无 tool_calls 的 Assistant 提交之后、`run_tool_calls` 返回之后（所有占位已补齐），以及 `/compact` 成功与 `/clear` 之后；单个工具结果提交后不写，避免留下未配对的 `Assistant(tool_calls)`。每次写都是全量快照：同目录 `session.json.tmp` + `rename`。写盘失败不打断对话，同一进程内只输出一行暗淡提示。`-c` 加载失败时区分「文件不存在」与「解析失败」：后者把原文件改名为 `session.json.bad` 再开新会话。恢复后 `Session::replay` 在第一个提示符前把历史交给 `Renderer`（`UserInput` / `ReasoningDelta` / `TextDelta` / `ToolCall` / `ToolResult` / `Summary`），`Msg::System` 不重放；文件里的 `Msg::System` 与 `Msg::Summary` 原样保留，会话自包含。
 - **正文与思考块的 markdown 渲染**：`TextDelta` 与 `ReasoningDelta` 各持一个 `markdown::Markdown` 实例，状态互不干扰；思考块实例的基础样式是暗淡色，每次关闭样式后重新应用（SGR 22 会同时关闭 bold 与 dim）。行内加粗/斜体/删除线/行内代码/链接映射为 ANSI；行内 `$...$` 以暗淡斜体输出；块级 `$$...$$`（单行与跨行两种）去掉定界符后整块四空格缩进、逐行暗淡斜体，内容不做行内解析（`\frac`、`^`、`_` 仍是字面量）；块级识别标题（保留 `#` 数量，统一青色加粗）、无序与有序列表（按缩进每层两空格，保留原文标记）、引用（每行 `│ ` 前缀）、围栏代码块（四空格缩进 + 暗淡，内容不做行内解析）、分隔线（固定 40 字符）、表格（`|` 开头且下一行是分隔行才确认，整块缓冲后按列宽对齐，列宽取单元格纯文本的 `unicode-width`，分隔行的冒号决定左/中/右对齐）。流式切分以行为界：行内标记都已闭合的前缀立即渲染，未闭合的尾部留到换行或 `flush`；`Renderer::close` 在状态栏、工具行、错误之前 flush 未完成的行。表格在流式过程里等整块结束才显示；图片、HTML、脚注按原文输出。不做语法高亮、折行对齐、终端宽度感知与超宽表格截断。`RenderEvent::Notice` 是界面文本（命令输出、会话与写盘提示），由 `Renderer` 原样写出，不经过 markdown。
 - **历史即上下文**：历史（`Vec<Msg>`）原样序列化进请求；窗口超限时展示错误，用户可 `/compact` 或 `/clear`。
-- **压缩（`/compact`）**：`context::plan` 从 `Msg::User` 边界切开历史——前缀被摘要替换，最近 `compact.keep_turns` 轮原样保留，因此 `Assistant(tool_calls)` 与随后的 `Tool` 消息不会被拆开。请求是前缀的副本 + 末尾一条 `compact.prompt`（没有 `[compact].prompt` 时用 `context::DEFAULT_COMPACT_PROMPT`），`build_body` 与 `tools` 与普通回合一致、thinking 片段传 `None`；副本里的工具结果截到 500 字符、assistant 正文截到 2000 字符，仍超出 `context_window - max_output - 1024` 的估算预算就从最旧一轮整轮丢弃。收流复用 `drive_stream(render = false)`：不渲染正文，仍逐块轮询取消。摘要正文原样使用；成功时 `history.splice` 换成一条 `Msg::Summary`，失败/空回复/取消都不改动历史。压缩不是对话回合，不产生状态栏。
+- **压缩（`/compact`）**：`context::plan` 从 `Msg::User` 边界切开历史——前缀被摘要替换，最近 `compact.keep_turns` 轮原样保留，因此 `Assistant(tool_calls)` 与随后的 `Tool` 消息不会被拆开。请求是前缀的副本 + 末尾一条 `compact.prompt`（没有 `[compact].prompt` 时用 `context::DEFAULT_COMPACT_PROMPT`），`build_body` 与 `tools` 与普通回合一致、thinking 片段传 `None`；副本里的工具结果截到 500 字符、assistant 正文截到 2000 字符，仍超出 `context_window` 的 9/10 再减 1024 的估算预算就从最旧一轮整轮丢弃。收流复用 `drive_stream(render = false)`：不渲染正文，仍逐块轮询取消。摘要正文原样使用；成功时 `history.splice` 换成一条 `Msg::Summary`，失败/空回复/取消都不改动历史。压缩不是对话回合，不产生状态栏。
 - **回合状态栏**：`Session::turn` 拆成薄包装与 `turn_inner`，包装层在本回合结束时发一条 `RenderEvent::Status`；fatal 与 `Err(Quit)` 路径不发。用量只是 `turn_inner` 的局部变量（每次成功的请求覆盖），不进会话状态；轮次由 `history` 中 `Msg::User` 的条数派生，`/clear` 后自然归零。斜杠命令（含 `/compact`）不产生状态栏。
 - **usage 采集**：Chat Completions 在 `build_body` 里按 `compat.stream_usage` 发 `stream_options.include_usage`；usage 通常出现在 `choices` 为空的末尾 chunk，因此适配器在判空之前读取，缓存命中取 `prompt_tokens_details.cached_tokens` 或 DeepSeek 的 `prompt_cache_hit_tokens`。Responses 从 `response.completed` 的 `usage.input_tokens_details.cached_tokens` 取。worker 在 `Final` 之前发 `Usage`，主线程只在收到 `Final` 时采纳，保证失败或取消的请求不会污染状态栏。
-- **reasoning 随历史回传由 `compat.echo_reasoning` 决定**：打开时序列化进 assistant 消息，关闭时丢弃（适配层职责）；`CompatConfig` 默认与 OpenAI 标准一致（不回传、发 `max_completion_tokens`、带流式用量），内置 DeepSeek 配置显式打开 `echo_reasoning` 与 `legacy_max_tokens`。
+- **reasoning 随历史回传由 `compat.echo_reasoning` 决定**：打开时序列化进 assistant 消息，关闭时丢弃（适配层职责）；`CompatConfig` 默认与 OpenAI 标准一致（不回传、带流式用量），内置 DeepSeek 配置显式打开 `echo_reasoning`。
 - **两条退出路径**：REPL 层将 `/exit` 命令、空行 Ctrl-C 双按、`Eof`（Ctrl-D）映射为退出——判定发生在输入阶段（回合之间），直接退出；活动操作中信号路径的 quit（当前轮第二次 Ctrl-C）由 agent loop/工具等待循环直接检测，先完成剩余调用占位补齐与工具进程清理再退出。
 
 ## 五、线程与取消（term.rs / repl.rs）

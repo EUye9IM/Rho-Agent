@@ -2,7 +2,7 @@
 //!
 //! 压缩由 `/compact` 手动触发：把较早的若干轮换成一条 `Msg::Summary`。
 //! 发给模型的请求是真实历史前缀的副本 + 末尾一条 user 指令，其余（tools、
-//! 输出上限、协议映射）与普通回合完全一致，只是收流时不渲染增量。
+//! 协议映射）与普通回合完全一致，只是收流时不渲染增量。
 
 use crate::message::Msg;
 
@@ -52,6 +52,8 @@ const TOOL_RESULT_CHARS: usize = 500;
 const ASSISTANT_TEXT_CHARS: usize = 2000;
 /// 预算之外再留的余量（与 [`estimate_tokens`] 同一口径）。
 const BUDGET_MARGIN: u64 = 1024;
+/// 压缩请求给模型输出预留的窗口比例：窗口的 1/10。
+const OUTPUT_RESERVE_DIVISOR: u64 = 10;
 /// 预算下限：窗口小于输出上限加余量时仍给一个可用值。
 const MIN_BUDGET: u64 = 1024;
 
@@ -78,7 +80,7 @@ impl Plan {
 /// 切点只落在 `Msg::User` 之前，被替换的头部不可能拆开 `Assistant(tool_calls)`
 /// 与其后的 `Tool` 消息。返回 `None` 表示没有可压缩的轮次：保留轮数覆盖了全部
 /// 历史，或前缀里除了上一份摘要没有新的对话。
-pub fn plan(history: &[Msg], keep_turns: usize, window: u64, max_output: u64) -> Option<Plan> {
+pub fn plan(history: &[Msg], keep_turns: usize, window: u64) -> Option<Plan> {
     let keep = keep_turns.max(1);
     // system 永远不参与压缩；没有 system_prompt 时会话从 User 开始。
     let start = match history.first() {
@@ -105,14 +107,14 @@ pub fn plan(history: &[Msg], keep_turns: usize, window: u64, max_output: u64) ->
         return None;
     }
     shrink(&mut head);
-    fit_budget(&mut head, budget(window, max_output));
+    fit_budget(&mut head, budget(window));
     Some(Plan { start, end, head })
 }
 
-/// 压缩请求可用的 token 预算：扣掉输出上限与余量，留一个下限。
-fn budget(window: u64, max_output: u64) -> u64 {
+/// 压缩请求可用的 token 预算：扣掉输出预留与估算余量，留一个下限。
+fn budget(window: u64) -> u64 {
     window
-        .saturating_sub(max_output)
+        .saturating_sub(window / OUTPUT_RESERVE_DIVISOR)
         .saturating_sub(BUDGET_MARGIN)
         .max(MIN_BUDGET)
 }
@@ -238,7 +240,7 @@ mod tests {
     #[test]
     fn plan_keeps_recent_turns_and_drops_the_rest() {
         let history = five_turns();
-        let plan = plan(&history, 2, 1_000_000, 1_000).unwrap();
+        let plan = plan(&history, 2, 1_000_000).unwrap();
         assert_eq!(plan.start, 1);
         assert_eq!(plan.end, 7); // 第 3 轮（u3）之前
         assert_eq!(plan.dropped(), 6);
@@ -252,16 +254,16 @@ mod tests {
     #[test]
     fn plan_needs_at_least_one_turn_beyond_keep() {
         let history = five_turns();
-        assert!(plan(&history, 5, 1_000_000, 1_000).is_none());
-        assert!(plan(&history, 99, 1_000_000, 1_000).is_none());
-        assert!(plan(&history, 1, 1_000_000, 1_000).is_some());
+        assert!(plan(&history, 5, 1_000_000).is_none());
+        assert!(plan(&history, 99, 1_000_000).is_none());
+        assert!(plan(&history, 1, 1_000_000).is_some());
     }
 
     #[test]
     fn plan_skips_history_without_system_message() {
         let mut history = five_turns();
         history.remove(0);
-        let plan = plan(&history, 2, 1_000_000, 1_000).unwrap();
+        let plan = plan(&history, 2, 1_000_000).unwrap();
         assert_eq!(plan.start, 0);
         assert_eq!(plan.end, 6);
         assert!(matches!(&plan.head[0], Msg::User(u) if u == "u1"));
@@ -278,12 +280,12 @@ mod tests {
             user("u5"),
             assistant("a5"),
         ];
-        assert!(plan(&history, 2, 1_000_000, 1_000).is_none());
+        assert!(plan(&history, 2, 1_000_000).is_none());
         // 再来一轮后，摘要与新的一轮一起被替换。
         let mut history = history;
         history.push(user("u6"));
         history.push(assistant("a6"));
-        let plan = plan(&history, 2, 1_000_000, 1_000).unwrap();
+        let plan = plan(&history, 2, 1_000_000).unwrap();
         assert_eq!(plan.start, 1);
         assert_eq!(plan.end, 4); // 保留 u5、u6 两轮
         assert!(matches!(&plan.head[0], Msg::Summary(_)));
@@ -307,7 +309,7 @@ mod tests {
             user("u3"),
             assistant("a3"),
         ];
-        let plan = plan(&history, 2, 1_000_000, 1_000).unwrap();
+        let plan = plan(&history, 2, 1_000_000).unwrap();
         match &plan.head[1] {
             Msg::Assistant(a) => {
                 assert!(a.reasoning.is_none());
@@ -333,7 +335,7 @@ mod tests {
             history.push(user(&format!("u{i}")));
             history.push(assistant(&long));
         }
-        let plan = plan(&history, 2, 1_000, 100).unwrap();
+        let plan = plan(&history, 2, 1_000).unwrap();
         let kept_users = plan
             .head
             .iter()
@@ -354,7 +356,7 @@ mod tests {
             history.push(user(&format!("u{i}")));
             history.push(assistant(&long));
         }
-        let plan = plan(&history, 2, 1_000, 100).unwrap();
+        let plan = plan(&history, 2, 1_000).unwrap();
         assert!(matches!(&plan.head[0], Msg::Summary(s) if s == "old"));
     }
 

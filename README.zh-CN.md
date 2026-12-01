@@ -165,13 +165,11 @@ headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
 [providers.deepseek.compat]
 # 该供应商与 OpenAI 标准不一致的线上格式。这里每一项默认都是 OpenAI 行为，
 # 内置配置只为 DeepSeek 打开它需要的几项。
-legacy_max_tokens = true                         # 发 max_tokens 而不是 max_completion_tokens
 echo_reasoning    = true                         # 带 tools 的请求回传 reasoning_content
 stream_usage      = true                         # 发送 stream_options.include_usage（默认开启）
 
 [models."deepseek/deepseek-v4-pro"]
 context_window   = 1000000
-max_output       = 65536
 thinking_default = "high"
 # api_model = "..."  # 可选：覆盖上游 model 字段
 
@@ -184,11 +182,11 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 
 要点：
 
-- 模型 id 全局唯一且必须带供应商前缀（`deepseek/deepseek-v4-pro`），前缀须对应已声明的供应商；上游 `model` 字段默认取第一个 `/` 之后的部分，`max_output` 作为输出 token 上限一并发给上游。
-- `protocol` 支持 `openai_chat`（Chat Completions，`/chat/completions`）与 `openai_responses`（Responses，`/responses`）；后者把历史映射为 `input` items，并用 `max_output_tokens` 限制输出。
+- 模型 id 全局唯一且必须带供应商前缀（`deepseek/deepseek-v4-pro`），前缀须对应已声明的供应商；上游 `model` 字段默认取第一个 `/` 之后的部分。
+- `protocol` 支持 `openai_chat`（Chat Completions，`/chat/completions`）与 `openai_responses`（Responses，`/responses`）；后者把历史映射为 `input` items。
 - 认证 header 中的 `${VAR}` 在选择供应商时逐个展开：变量缺失只让该供应商不可用，不影响其他供应商——除非该供应商是被显式指定的。
 - 思考档位的值是 JSON 对象片段，请求时顶层合并进 body；档位名由配置自定义。
-- `compat` 按供应商声明与 OpenAI 标准的差异：`legacy_max_tokens` 用旧字段 `max_tokens` 而不是 `max_completion_tokens`，`echo_reasoning` 把 `reasoning_content` 随历史回传（OpenAI 推理模型不返回思维链，也没这个字段），`stream_usage` 请求 `stream_options.include_usage` 让状态栏拿到用量。省略整段即 OpenAI 标准行为；内置 DeepSeek 配置打开了前两项。
+- `compat` 按供应商声明与 OpenAI 标准的差异：`echo_reasoning` 把 `reasoning_content` 随历史回传（OpenAI 推理模型不返回思维链，也没这个字段），`stream_usage` 请求 `stream_options.include_usage` 让状态栏拿到用量。省略整段即 OpenAI 标准行为；内置 DeepSeek 配置打开了前两项。
 - `/compact` 把早于 `compact.keep_turns` 的轮次换成一条检查点消息，请求形状与普通回合同形：真实历史前缀的副本 + 末尾一条 `compact.prompt`。副本里的工具结果与正文会按上限裁剪以保证请求塞得进窗口，历史本身只在摘要成功返回时才改写；失败、空回复或取消都不改动历史。
 - `dns` 是可选的 DoH 端点列表，配置后按声明顺序优先解析，端点全部失败才回退系统解析器；端点主机必须是 IP 字面量（形如 `https://223.5.5.5/dns-query`，IPv6 写成 `https://[2400:3200::1]/dns-query`）。成功结果按应答 TTL 缓存。Android/Termux 没有 `/etc/resolv.conf`，musl 静态构建的域名解析依赖这一项。
 - 校验严格：未知字段、悬空引用、缺失必填字段直接拒绝启动（退出码 2，并给出配置路径；TOML 语法错误另带行号）。
@@ -204,7 +202,7 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 
 模型发出的每个合法工具调用都会执行。真正的安全边界是运行 `rho` 的用户权限：`bash` 继承完整环境变量，文件工具也能读写该用户可访问的任何路径。请以你愿意让其执行命令的用户身份运行 `rho`，并只在信任的主机上使用。
 
-其他限制：每轮对话最多 `max_tool_steps` 次模型发起的工具调用（默认 100，非法调用同样计数）。每次请求把模型的 `max_output` 作为上游输出 token 上限发送。SSE 单行上限 1 MiB，单轮响应体累计上限 32 MiB，超出即按错误结束本轮。HTTP 错误直接展示；历史按原样发送，会话超出模型窗口时上游会失败，此时用 `/clear` 重开。
+其他限制：每轮对话最多 `max_tool_steps` 次模型发起的工具调用（默认 100，非法调用同样计数）。输出上限取供应商默认值。SSE 单行上限 1 MiB，单轮响应体累计上限 32 MiB，超出即按错误结束本轮。HTTP 错误直接展示；历史按原样发送，会话超出模型窗口时上游会失败，此时用 `/clear` 重开。
 
 ## 测试
 

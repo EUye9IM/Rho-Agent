@@ -14,8 +14,7 @@ pub struct OpenAiChatAdapter {
 
 impl OpenAiChatAdapter {
     /// echo_reasoning：`reasoning_content` 随历史回传；
-    /// stream_usage：请求 `stream_options.include_usage`；
-    /// legacy_max_tokens：输出上限用 `max_tokens` 而不是 `max_completion_tokens`。
+    /// stream_usage：请求 `stream_options.include_usage`。
     pub fn new(compat: CompatConfig) -> Self {
         Self { compat }
     }
@@ -105,13 +104,7 @@ impl ProviderAdapter for OpenAiChatAdapter {
             "stream": true,
             "tools": tools,
         });
-        // 输出上限：标准字段是 max_completion_tokens；只认旧字段的供应商用
-        // compat.legacy_max_tokens 切回 max_tokens。
-        if self.compat.legacy_max_tokens {
-            body["max_tokens"] = json!(model.max_output);
-        } else {
-            body["max_completion_tokens"] = json!(model.max_output);
-        }
+        // 输出上限交给供应商默认值。
 
         if self.compat.stream_usage {
             body["stream_options"] = json!({ "include_usage": true });
@@ -252,7 +245,6 @@ mod tests {
         CompatConfig {
             echo_reasoning,
             stream_usage,
-            ..CompatConfig::default()
         }
     }
 
@@ -275,35 +267,16 @@ mod tests {
     }
 
     #[test]
-    fn body_uses_standard_max_completion_tokens_by_default() {
+    fn body_omits_output_limit() {
         let a = OpenAiChatAdapter::new(compat(false, true));
         let model = Model {
             api_model: None,
             context_window: 1,
-            max_output: 4096,
             thinking_default: None,
             thinking: Default::default(),
         };
         let body = a.build_body(&[], &model, "p/m", None, &[]);
-        assert_eq!(body["max_completion_tokens"], 4096);
         assert!(body.get("max_tokens").is_none());
-    }
-
-    #[test]
-    fn legacy_max_tokens_switch_uses_old_field() {
-        let a = OpenAiChatAdapter::new(CompatConfig {
-            legacy_max_tokens: true,
-            ..CompatConfig::default()
-        });
-        let model = Model {
-            api_model: None,
-            context_window: 1,
-            max_output: 4096,
-            thinking_default: None,
-            thinking: Default::default(),
-        };
-        let body = a.build_body(&[], &model, "p/m", None, &[]);
-        assert_eq!(body["max_tokens"], 4096);
         assert!(body.get("max_completion_tokens").is_none());
     }
 
@@ -313,7 +286,6 @@ mod tests {
         let model = Model {
             api_model: None,
             context_window: 1,
-            max_output: 1,
             thinking_default: None,
             thinking: Default::default(),
         };
@@ -338,7 +310,6 @@ mod tests {
         let body = a.build_body(&hist, &model, "p/m", Some(&thinking), &tools);
         assert_eq!(body["model"], "m");
         assert_eq!(body["stream"], true);
-        assert_eq!(body["max_completion_tokens"], 1);
         assert_eq!(body["thinking"]["type"], "enabled");
         assert_eq!(body["messages"][2]["reasoning_content"], "r");
         assert_eq!(body["tools"][0]["function"]["name"], "bash");
@@ -401,7 +372,6 @@ mod tests {
         let model = Model {
             api_model: None,
             context_window: 1,
-            max_output: 1,
             thinking_default: None,
             thinking: Default::default(),
         };

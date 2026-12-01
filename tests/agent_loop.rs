@@ -23,7 +23,6 @@ base_url = "http://127.0.0.1:1"
 
 [models."mock/m"]
 context_window = 1000
-max_output = 100
 "#;
 
 /// launcher 不发真实请求，base_url 仅需通过校验。
@@ -708,7 +707,6 @@ base_url = "http://127.0.0.1:1"
 
 [models."mock/m"]
 context_window = 1000
-max_output = 100
 "#
     );
     let cfg = config::load_str(&toml, "<测试配置>").unwrap();

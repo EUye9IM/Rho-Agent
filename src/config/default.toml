@@ -59,15 +59,13 @@ base_url = "https://api.deepseek.com"
 headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
 
 [providers.deepseek.compat]
-# 非标准行为：DeepSeek 只认 max_tokens，且带 tools 的请求要回传 reasoning_content。
-# 换到 OpenAI 时把这两项删除或改回 false。
-legacy_max_tokens = true
+# 非标准行为：DeepSeek 带 tools 的请求要回传 reasoning_content。
+# 换到 OpenAI 时删除这一项或改回 false。
 echo_reasoning = true
 stream_usage = true
 
 [models."deepseek/deepseek-flash"]
 context_window = 1000000
-max_output = 65536
 thinking_default = "high"
 
 [models."deepseek/deepseek-flash".thinking]
@@ -78,7 +76,6 @@ max = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 
 [models."deepseek/deepseek-v4-pro"]
 context_window = 1000000
-max_output = 65536
 thinking_default = "high"
 
 [models."deepseek/deepseek-v4-pro".thinking]

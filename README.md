@@ -166,13 +166,11 @@ headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
 [providers.deepseek.compat]
 # Non-standard behavior of this provider. Everything here defaults to the OpenAI
 # standard; the built-in config turns on what DeepSeek needs.
-legacy_max_tokens = true                         # send max_tokens instead of max_completion_tokens
 echo_reasoning    = true                         # echo reasoning_content back with tool-enabled requests
 stream_usage      = true                         # send stream_options.include_usage (default true)
 
 [models."deepseek/deepseek-v4-pro"]
 context_window   = 1000000
-max_output       = 65536
 thinking_default = "high"
 # api_model = "..."  # optional provider-side name override
 
@@ -186,9 +184,9 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 Rules worth knowing:
 
 - Model ids are global and must carry a provider prefix (`deepseek/deepseek-v4-pro`); the prefix must match a declared provider. The upstream `model` field defaults to the part after the first `/`.
-- `protocol` accepts `openai_chat` (Chat Completions, `/chat/completions`) or `openai_responses` (Responses, `/responses`). The Responses adapter maps history to `input` items and uses `max_output_tokens`.
+- `protocol` accepts `openai_chat` (Chat Completions, `/chat/completions`) or `openai_responses` (Responses, `/responses`). The Responses adapter maps history to `input` items.
 - `${VAR}` in auth headers is expanded per provider. A missing variable marks that provider unavailable; other providers keep working, unless that provider was explicitly requested.
-- `compat` holds wire-format differences from the OpenAI standard, per provider: `legacy_max_tokens` sends the old `max_tokens` field instead of `max_completion_tokens`, `echo_reasoning` sends `reasoning_content` back with history (OpenAI reasoning models return no chain-of-thought and have no such field), `stream_usage` requests `stream_options.include_usage` so the status line has usage data. Omitting the section means OpenAI-standard behavior; the built-in DeepSeek config enables the first two.
+- `compat` holds wire-format differences from the OpenAI standard, per provider: `echo_reasoning` sends `reasoning_content` back with history (OpenAI reasoning models return no chain-of-thought and have no such field), `stream_usage` requests `stream_options.include_usage` so the status line has usage data. Omitting the section means OpenAI-standard behavior; the built-in DeepSeek config enables the first two.
 - Thinking levels are JSON object fragments merged into the top level of the request body. Level names are yours to choose.
 - `/compact` replaces every turn older than `compact.keep_turns` with one checkpoint message, produced by a request shaped like a normal turn: a copy of that history slice plus `compact.prompt` as the final user message. Tool results and assistant text are trimmed in that copy so the request fits the window; the history itself changes only when a summary comes back. A failed, empty or cancelled compaction leaves the history untouched.
 - `dns` lists optional DoH endpoints used first, in order; the system resolver takes over only when every endpoint fails. The endpoint host must be an IP literal (`https://223.5.5.5/dns-query`; IPv6 uses `https://[2400:3200::1]/dns-query`). Answers are cached for their TTL. Android/Termux has no `/etc/resolv.conf`, so musl static builds rely on this entry to resolve names.
@@ -205,7 +203,7 @@ Rules worth knowing:
 
 Every valid tool call the model emits is executed. The host's user permissions are the only security boundary: `bash` inherits the full environment, and the file tools can read or modify anything that user can. Run `rho` as a user you are willing to have execute commands, and use it only on hosts you trust it to read.
 
-Other limits: at most `max_tool_steps` model-initiated tool calls per turn (default 100, counting invalid calls too). Each request sends the model's `max_output` as the upstream output token limit. SSE lines are capped at 1 MiB and a single response body at 32 MiB; exceeding either ends the turn with an error. HTTP errors are reported directly. History is sent as-is; when a conversation exceeds the model window, the upstream request fails and you need `/clear`.
+Other limits: at most `max_tool_steps` model-initiated tool calls per turn (default 100, counting invalid calls too). Output caps come from the provider default. SSE lines are capped at 1 MiB and a single response body at 32 MiB; exceeding either ends the turn with an error. HTTP errors are reported directly. History is sent as-is; when a conversation exceeds the model window, the upstream request fails and you need `/clear`.
 
 ## Testing
 

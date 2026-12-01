@@ -82,8 +82,6 @@ impl ProviderAdapter for OpenAiResponsesAdapter {
             "model": model_name(model, model_id),
             "input": input,
             "stream": true,
-            // 模型声明的输出上限直接编进请求，避免上游超长回复。
-            "max_output_tokens": model.max_output,
             "tools": tools,
         });
         if !instructions.is_empty() {
@@ -398,7 +396,6 @@ mod tests {
         Model {
             api_model: None,
             context_window: 1,
-            max_output: 1,
             thinking_default: None,
             thinking: Default::default(),
         }
@@ -438,7 +435,7 @@ mod tests {
         let body = a.build_body(&hist, &model(), "p/m", Some(&thinking), &tools);
         assert_eq!(body["model"], "m");
         assert_eq!(body["stream"], true);
-        assert_eq!(body["max_output_tokens"], 1);
+        assert!(body.get("max_output_tokens").is_none());
         assert_eq!(body["instructions"], "s");
         assert_eq!(body["reasoning"]["effort"], "low");
         assert_eq!(body["input"][0]["role"], "user");

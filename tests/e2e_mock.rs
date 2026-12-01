@@ -322,7 +322,6 @@ base_url = "{base_url}"
 
 [models."mock/m"]
 context_window = 10000
-max_output = 1000
 
 "#
     )
@@ -464,7 +463,7 @@ fn responses_protocol_full_tool_loop() {
 
     let second: Value = serde_json::from_str(&server.body(1)).unwrap();
     assert_eq!(second["stream"], true);
-    assert_eq!(second["max_output_tokens"], 1000);
+    assert!(second.get("max_output_tokens").is_none());
     assert_eq!(second["tools"][0]["name"], "bash");
     assert_eq!(second["input"][0]["role"], "user");
     assert_eq!(second["input"][1]["type"], "function_call");
@@ -541,7 +540,6 @@ protocol = "openai_chat"
 base_url = "http://localhost"
 [models.bad]
 context_window = 1
-max_output = 1
 thinking_default = "high"
 [models.bad.thinking]
 low = { thinking = { type = "enabled" } }

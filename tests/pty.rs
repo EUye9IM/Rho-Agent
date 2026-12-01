@@ -223,7 +223,6 @@ headers = {{ Authorization = "Bearer sk-pty-test" }}
 
 [models."mock/m"]
 context_window = 10000
-max_output = 1000
 
 "#
         ),

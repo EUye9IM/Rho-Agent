@@ -263,12 +263,8 @@ impl Session {
             .compact
             .keep_turns
             .unwrap_or(context::DEFAULT_KEEP_TURNS);
-        let Some(plan) = context::plan(
-            &self.history,
-            keep,
-            self.selection.model.context_window,
-            self.selection.model.max_output,
-        ) else {
+        let Some(plan) = context::plan(&self.history, keep, self.selection.model.context_window)
+        else {
             emit(ui, RenderEvent::Error(COMPACT_EMPTY_MSG.into()));
             return Ok(());
         };

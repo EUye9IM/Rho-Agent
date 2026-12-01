@@ -98,9 +98,6 @@ pub fn validate(cfg: &Config) -> Result<(), Vec<ValidationError>> {
         if model.context_window == 0 {
             errs.push(err(format!("{path}.context_window"), "必须大于 0"));
         }
-        if model.max_output == 0 {
-            errs.push(err(format!("{path}.max_output"), "必须大于 0"));
-        }
         if let Some(default) = &model.thinking_default {
             if !model.thinking.contains_key(default) {
                 errs.push(err(
