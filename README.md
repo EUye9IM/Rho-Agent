@@ -46,7 +46,7 @@ Install the nightly build (a rolling build from the `master` branch):
 curl -fsSL https://raw.githubusercontent.com/EUye9IM/Rho-Agent/master/install.sh | sh -s -- --nightly
 ```
 
-The installer verifies the release checksum before installing. Add `~/.local/bin` to `PATH` if it is not already there. Download traffic uses `curl`, so standard proxy environment variables apply.
+The installer verifies the asset SHA-256 reported by the GitHub release API before installing. Add `~/.local/bin` to `PATH` if it is not already there. Download traffic uses `curl`, so standard proxy environment variables apply.
 
 ## Build
 

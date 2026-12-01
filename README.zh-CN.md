@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/EUye9IM/Rho-Agent/master/install.sh
 curl -fsSL https://raw.githubusercontent.com/EUye9IM/Rho-Agent/master/install.sh | sh -s -- --nightly
 ```
 
-安装脚本会先校验 release 的 SHA-256，再安装二进制。若 `~/.local/bin` 不在 `PATH` 中，请自行加入。下载使用 `curl`，遵循标准代理环境变量。
+安装脚本会用 GitHub Release API 提供的 digest 校验产物的 SHA-256，再安装二进制。若 `~/.local/bin` 不在 `PATH` 中，请自行加入。下载使用 `curl`，遵循标准代理环境变量。
 
 ## 构建
 
