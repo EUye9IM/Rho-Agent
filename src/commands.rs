@@ -1,8 +1,8 @@
-//! 斜杠命令：元数据、解析、执行与补全候选。
+//! 斜杠命令：元数据、解析、执行与命令补全候选。
 //! 命令执行只修改 `Session` 并返回 `CommandEffect`，输出由 REPL 通过 Ui 完成。
 
 use crate::chat::Session;
-use crate::completion::{Candidate, Completion, CompletionProvider};
+use crate::completion::{Candidate, Completion, CompletionProvider, PathCompletion};
 use crate::config;
 use std::sync::Arc;
 
@@ -238,10 +238,28 @@ impl CompletionProvider for CommandCompletion {
     }
 }
 
+/// 输入行补全：`@` 路径优先，其余交给命令补全。
+struct PromptCompletion {
+    commands: CommandCompletion,
+    paths: PathCompletion,
+}
+
+impl CompletionProvider for PromptCompletion {
+    fn complete(&self, line: &str, pos: usize) -> Completion {
+        if let Some(completion) = self.paths.complete_token(line, pos) {
+            return completion;
+        }
+        self.commands.complete(line, pos)
+    }
+}
+
 /// 按当前会话快照生成补全提供者；REPL 在每次 `read_line` 前调用。
 pub fn completion_provider(session: &Session) -> Arc<dyn CompletionProvider> {
-    Arc::new(CommandCompletion {
-        data: CompletionData::from_session(session),
+    Arc::new(PromptCompletion {
+        commands: CommandCompletion {
+            data: CompletionData::from_session(session),
+        },
+        paths: PathCompletion::new(std::env::current_dir().unwrap_or_default()),
     })
 }
 
@@ -390,5 +408,23 @@ mod tests {
     fn completion_does_not_replace_text_after_cursor() {
         let c = completion(&["mock/a"], &["low"], "mock/a", Some("low"));
         assert!(c.complete("/model mock/a", 7).candidates.is_empty());
+    }
+
+    #[test]
+    fn path_completion_takes_precedence_for_at_tokens() {
+        let prompt = PromptCompletion {
+            commands: completion(&["mock/a"], &["low"], "mock/a", Some("low")),
+            paths: PathCompletion::new(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
+        };
+
+        let line = "see @Cargo.t";
+        let paths = prompt.complete(line, line.len());
+        assert_eq!(paths.start, 4);
+        assert_eq!(replacements(&paths), vec!["@Cargo.toml"]);
+
+        assert!(replacements(&prompt.complete("/he", 3)).contains(&"/help "));
+
+        let email = "mail foo@bar";
+        assert!(prompt.complete(email, email.len()).candidates.is_empty());
     }
 }

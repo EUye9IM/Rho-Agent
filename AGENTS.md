@@ -81,7 +81,7 @@ main → config
             └→ ui → completion / render
 
 chat 与 provider 共享 message；provider 不再依赖 chat；provider 只依赖 tools 的 ToolSpec。
-completion 只定义补全协议；commands 生成候选，ui 只适配 rustyline。
+completion 定义补全协议与 `@` 路径候选；commands 生成命令候选，ui 只适配 rustyline。
 ```
 
 关键规则：
@@ -89,7 +89,7 @@ completion 只定义补全协议；commands 生成候选，ui 只适配 rustylin
 - `render.rs` 只提供纯格式化函数，不直接写终端。
 - `ui` 模块（`ui/mod.rs`）负责终端输出；生产实现 `TermUi`，测试用 `ScriptedUi`（`ui/scripted.rs`）。
 - 斜杠命令的元数据、解析、执行集中在 `commands.rs`；`repl` 只负责退出语义与把 `CommandEffect` 交给 Ui。命令判定看原始行首字符：`/` 必须紧贴第 0 列，行首留空白就当普通输入发送。
-- 补全协议在 `completion.rs`（`CompletionProvider`）；`repl` 每次 `read_line` 前用 `commands::completion_provider(&session)` 注入当前快照。`ui/helper.rs` 只做 rustyline 适配，不持有命令知识。
+- 补全协议在 `completion.rs`（`CompletionProvider`），`@` 路径候选也在这里按启动目录生成；`repl` 每次 `read_line` 前用 `commands::completion_provider(&session)` 注入命令快照与路径补全的组合。`ui/helper.rs` 只做 rustyline 适配，不持有命令知识。
 - 不要在 `render` / `chat` 里直接 `println!`。
 - `provider` 每轮请求在工作线程读取 HTTP 流，经 `mpsc` 回主线程；不要引入 tokio/reqwest。
 - `message::Msg` 是协议无关的内部消息模型；Chat Completions 字段映射留在 `provider/openai.rs`，Responses 映射留在 `provider/openai_responses.rs`。
@@ -114,7 +114,7 @@ completion 只定义补全协议；commands 生成候选，ui 只适配 rustylin
 
 改动行为时补对应层测试：
 
-- 纯单元：`sse.rs`、`config`、`tools` 参数校验/截断/文件边界、`render`、`commands` 补全候选
+- 纯单元：`sse.rs`、`config`、`tools` 参数校验/截断/文件边界、`render`、`commands` 命令补全候选、`completion` 路径候选
 - 协议映射：`provider::openai`（Chat Completions）与 `provider::openai_responses`（Responses）
 - agent loop + 工具：`ScriptedUi` + `StreamLauncher` / `Session::with_tools` 注册表注入
 - 上下文压缩：`context` 纯函数（切点、预算裁剪、估算）单测；`Session::compact` 用 `RecordingLauncher` 断言请求体与历史改写

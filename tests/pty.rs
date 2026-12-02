@@ -252,16 +252,35 @@ impl PtyRho {
     /// 起一个挂 mock 配置的 rho（不依赖外部环境变量）。
     /// 每次运行使用独立的 XDG_STATE_HOME，会话文件不会落到真实主目录。
     fn spawn(config_path: &str) -> Self {
+        Self::spawn_in_dir(config_path, Path::new(env!("CARGO_MANIFEST_DIR")))
+    }
+
+    /// 在指定工作目录启动；`@` 路径补全按该目录解析相对路径。
+    fn spawn_in_dir(config_path: &str, cwd: &Path) -> Self {
         let state = std::env::temp_dir().join(format!(
             "rho-pty-state-{}-{}",
             std::process::id(),
             TMP_SEQ.fetch_add(1, Ordering::SeqCst)
         ));
-        Self::spawn_in_state(config_path, state, &[])
+        Self::spawn_in_state_dir(config_path, state, &[], cwd)
     }
 
     /// 指定状态目录与额外参数启动（`-c` 用例需要预置会话文件）。
     fn spawn_in_state(config_path: &str, state_dir: PathBuf, extra_args: &[&str]) -> Self {
+        Self::spawn_in_state_dir(
+            config_path,
+            state_dir,
+            extra_args,
+            Path::new(env!("CARGO_MANIFEST_DIR")),
+        )
+    }
+
+    fn spawn_in_state_dir(
+        config_path: &str,
+        state_dir: PathBuf,
+        extra_args: &[&str],
+        cwd: &Path,
+    ) -> Self {
         let _ = std::fs::create_dir_all(&state_dir);
         let pty = NativePtySystem::default()
             .openpty(PtySize {
@@ -280,7 +299,7 @@ impl PtyRho {
         if std::env::var("RHO_PTY_TRACE").is_ok() {
             cmd.env("RHO_PTY_TRACE", "1");
         }
-        cmd.cwd(env!("CARGO_MANIFEST_DIR"));
+        cmd.cwd(cwd);
         let child = pty.slave.spawn_command(cmd).unwrap();
         // 关键：测试进程持有的 slave 必须关掉，rho 退出后 EOF 才能传到 master。
         drop(pty.slave);
@@ -462,6 +481,32 @@ fn tab_completes_slash_commands() {
     std::thread::sleep(SETTLE);
     rho.send_line("/exit");
     assert_eq!(rho.expect_exit(Duration::from_secs(5)), 0);
+}
+
+#[test]
+fn tab_completes_paths_after_at() {
+    let config = write_config("http://127.0.0.1:1");
+    let cwd = std::env::temp_dir().join(format!(
+        "rho-pty-cwd-{}-{}",
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(cwd.join("alpha.txt"), "").unwrap();
+
+    let mut rho = PtyRho::spawn_in_dir(&config, &cwd);
+    rho.expect_screen("rho>", SCREEN_TIMEOUT);
+    std::thread::sleep(SETTLE);
+    rho.send(b"@al");
+    rho.send(b"\t");
+    rho.expect_screen("@alpha.txt", SCREEN_TIMEOUT);
+
+    // 清掉补全后的输入行，再正常退出。
+    rho.send(b"\x03");
+    std::thread::sleep(SETTLE);
+    rho.send_line("/exit");
+    assert_eq!(rho.expect_exit(Duration::from_secs(5)), 0);
+    let _ = std::fs::remove_dir_all(&cwd);
 }
 
 #[test]
