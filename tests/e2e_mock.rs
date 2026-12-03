@@ -1034,7 +1034,7 @@ fn compact_rewrites_history_and_next_request_carries_summary() {
         text_response("CHECKPOINT"),
         text_response("done"),
     ]);
-    let mut session = session_for(server.base_url(), "[compact]\nkeep_turns = 2", "");
+    let mut session = session_for(server.base_url(), "", "");
     let cancel = Cancel::new();
     let mut ui = ScriptedUi::new(vec![]);
 
@@ -1044,30 +1044,34 @@ fn compact_rewrites_history_and_next_request_carries_summary() {
     session.compact(&mut ui, &cancel).unwrap();
     assert!(server.wait_served(4, Duration::from_secs(5)));
 
-    // 压缩请求：被压掉的一轮原文 + 末尾指令，tools 仍是四个内置工具。
+    // 压缩请求：完整历史原样 + 末尾指令，tools 仍是四个内置工具。
     let body: Value = serde_json::from_str(&server.body(3)).unwrap();
     let messages = body["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 3);
-    assert_eq!(messages[0]["content"], "u1");
-    assert_eq!(messages[1]["content"], "a1");
-    assert_eq!(messages[2]["content"], rho::context::DEFAULT_COMPACT_PROMPT);
+    assert_eq!(messages.len(), 7);
+    for (i, expected) in ["u1", "a1", "u2", "a2", "u3", "a3"].iter().enumerate() {
+        assert_eq!(messages[i]["content"], *expected);
+    }
+    assert_eq!(messages[6]["content"], rho::context::DEFAULT_COMPACT_PROMPT);
     assert_eq!(body["tools"].as_array().unwrap().len(), 4);
 
-    // 历史：一条摘要 + 保留的两轮。
+    // 历史：system 之后全部换成一条摘要（没有 system 时只剩摘要）。
     assert!(matches!(&session.history()[0], Msg::Summary(s) if s == "CHECKPOINT"));
-    assert_eq!(session.history().len(), 5);
+    assert_eq!(session.history().len(), 1);
     assert!(ui
         .rendered
         .iter()
-        .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("已压缩 2 条消息"))));
+        .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("已压缩 6 条消息"))));
 
-    // 下一回合的请求体：摘要作为第一条 system 消息，早期内容不再发送。
+    // 下一回合的请求体：摘要作为第一条 system 消息，后面直接是新的用户问题。
     session.turn(&mut ui, &cancel, "u4").unwrap();
     assert!(server.wait_served(5, Duration::from_secs(5)));
     let body: Value = serde_json::from_str(&server.body(4)).unwrap();
     let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["role"], "system");
     assert_eq!(messages[0]["content"], "CHECKPOINT");
+    assert_eq!(messages[1]["role"], "user");
+    assert_eq!(messages[1]["content"], "u4");
     assert!(messages
         .iter()
         .all(|m| m["content"] != Value::String("u1".into())));

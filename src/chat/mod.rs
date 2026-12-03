@@ -247,22 +247,13 @@ impl Session {
         self.save(ui);
     }
 
-    /// `/compact`：把较早的若干轮换成一条 `Msg::Summary`。
+    /// `/compact`：把 system 之后的全部消息换成一条 `Msg::Summary`。
     ///
-    /// 请求形状与普通回合同形（真实历史前缀的副本 + 末尾一条 user 指令，
-    /// 同样的 tools 与输出上限），只是收流不渲染。摘要正文原样使用、不再裁；
+    /// 请求使用当前历史原样 + 末尾一条 user 指令，不裁剪消息；这样压缩请求与
+    /// 之前的请求共享完整前缀，可命中上游缓存。摘要正文原样使用；
     /// 失败、空回复与取消都不改动历史。
     pub fn compact(&mut self, ui: &mut dyn Ui, cancel: &Cancel) -> ChatResult<()> {
-        let keep = self
-            .cfg
-            .compact
-            .keep_turns
-            .unwrap_or(context::DEFAULT_KEEP_TURNS);
-        let Some(plan) = context::plan(
-            self.context.messages(),
-            keep,
-            self.selection.model.context_window,
-        ) else {
+        let Some(plan) = context::plan(self.context.messages()) else {
             emit(ui, RenderEvent::Error(COMPACT_EMPTY_MSG.into()));
             return Ok(());
         };
@@ -274,11 +265,12 @@ impl Session {
             .as_deref()
             .unwrap_or(context::DEFAULT_COMPACT_PROMPT);
 
-        let mut head = plan.head;
-        head.push(Msg::User(prompt.to_string()));
-        // thinking 传 None：摘要不需要思维链，省预算也更快。
+        // 原样复制历史再追加指令：不改动已有消息，保证与之前请求共享前缀。
+        let mut request = self.context.messages().to_vec();
+        request.push(Msg::User(prompt.to_string()));
+        // thinking 传 None：摘要不需要思维链。
         let body = self.adapter.build_body(
-            &head,
+            &request,
             &self.selection.model,
             &self.selection.model_id,
             None,

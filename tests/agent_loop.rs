@@ -723,7 +723,7 @@ fn fill_turns(session: &mut Session, ui: &mut ScriptedUi, cancel: &Cancel, n: us
 }
 
 #[test]
-fn compact_replaces_older_turns_with_a_summary() {
+fn compact_replaces_all_turns_with_a_summary() {
     let launcher = RecordingLauncher::new(vec![
         vec![text_final("a1")],
         vec![text_final("a2")],
@@ -739,29 +739,29 @@ fn compact_replaces_older_turns_with_a_summary() {
 
     session.compact(&mut ui, &cancel).unwrap();
 
-    // 请求体：被压掉的那一轮原文 + 末尾一条指令，tools 与普通回合同形。
+    // 压缩请求：完整历史原样 + 末尾指令，tools 与普通回合同形。
     let bodies = launcher.bodies();
     let body = &bodies[3];
     let messages = body["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 3);
-    assert_eq!(messages[0]["content"], "u1");
-    assert_eq!(messages[1]["content"], "a1");
-    assert_eq!(messages[2]["role"], "user");
-    assert_eq!(messages[2]["content"], rho::context::DEFAULT_COMPACT_PROMPT);
+    assert_eq!(messages.len(), 7);
+    for (i, expected) in ["u1", "a1", "u2", "a2", "u3", "a3"].iter().enumerate() {
+        assert_eq!(messages[i]["content"], *expected);
+    }
+    assert_eq!(messages[6]["role"], "user");
+    assert_eq!(messages[6]["content"], rho::context::DEFAULT_COMPACT_PROMPT);
     assert_eq!(body["tools"].as_array().unwrap().len(), 4);
     // thinking 片段不发送。
     assert!(body.get("reasoning_effort").is_none());
     assert!(body.get("thinking").is_none());
 
-    // 历史：摘要 + 保留的两轮。
+    // 历史：system 之后全部换成一条摘要（没有 system 时只剩摘要）。
     let history = session.history();
+    assert_eq!(history.len(), 1);
     assert!(matches!(&history[0], Msg::Summary(s) if s == "CHECKPOINT"));
-    assert!(matches!(&history[1], Msg::User(u) if u == "u2"));
-    assert_eq!(history.len(), 5);
 
     // 一行结果，且不产生状态栏（压缩不是对话回合）。
     assert!(ui.rendered.iter().any(
-        |e| matches!(e, rho::render::RenderEvent::Notice(t) if t.contains("已压缩 2 条消息"))
+        |e| matches!(e, rho::render::RenderEvent::Notice(t) if t.contains("已压缩 6 条消息"))
     ));
     assert!(!ui
         .rendered
@@ -770,13 +770,13 @@ fn compact_replaces_older_turns_with_a_summary() {
 }
 
 #[test]
-fn compact_uses_configured_prompt_and_keep_turns() {
+fn compact_uses_configured_prompt() {
     let launcher = RecordingLauncher::new(vec![
         vec![text_final("a1")],
         vec![text_final("a2")],
         vec![text_final("CHECKPOINT")],
     ]);
-    let mut session = session_with("[compact]\nprompt = \"SUM\"\nkeep_turns = 1");
+    let mut session = session_with("[compact]\nprompt = \"SUM\"");
     session = session.with_launcher(Arc::new(launcher.clone()));
     let cancel = Cancel::new();
     let mut ui = ScriptedUi::new(vec![]);
@@ -787,26 +787,93 @@ fn compact_uses_configured_prompt_and_keep_turns() {
     let bodies = launcher.bodies();
     let messages = bodies[2]["messages"].as_array().unwrap();
     assert_eq!(messages.last().unwrap()["content"], "SUM");
-    // keep_turns = 1：只留最后一轮。
+    assert_eq!(messages.len(), 5);
     let history = session.history();
+    assert_eq!(history.len(), 1);
     assert!(matches!(&history[0], Msg::Summary(s) if s == "CHECKPOINT"));
-    assert!(matches!(&history[1], Msg::User(u) if u == "u2"));
-    assert_eq!(history.len(), 3);
 }
 
 #[test]
-fn compact_without_enough_turns_reports_and_sends_nothing() {
-    let launcher = RecordingLauncher::new(vec![vec![text_final("a1")]]);
-    let mut session = session();
+fn compact_keeps_system_at_the_front() {
+    let launcher =
+        RecordingLauncher::new(vec![vec![text_final("a1")], vec![text_final("CHECKPOINT")]]);
+    let mut session = session_with("system_prompt = \"SYS\"");
     session = session.with_launcher(Arc::new(launcher.clone()));
     let cancel = Cancel::new();
     let mut ui = ScriptedUi::new(vec![]);
     fill_turns(&mut session, &mut ui, &cancel, 1);
-    ui.rendered.clear();
 
     session.compact(&mut ui, &cancel).unwrap();
 
-    assert_eq!(launcher.bodies().len(), 1);
+    // 压缩请求带原始 system 和完整前缀。
+    let bodies = launcher.bodies();
+    let messages = bodies[1]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[0]["content"], "SYS");
+    assert_eq!(messages[1]["content"], "u1");
+    assert_eq!(messages[2]["content"], "a1");
+    assert_eq!(messages[3]["content"], rho::context::DEFAULT_COMPACT_PROMPT);
+
+    // 压缩后：原 system + 摘要。
+    let history = session.history();
+    assert_eq!(history.len(), 2);
+    assert!(matches!(&history[0], Msg::System(s) if s == "SYS"));
+    assert!(matches!(&history[1], Msg::Summary(s) if s == "CHECKPOINT"));
+}
+
+#[test]
+fn compact_sends_long_history_untrimmed() {
+    let launcher = RecordingLauncher::new(vec![vec![text_final("CHECKPOINT")]]);
+    let mut session = session_with("system_prompt = \"SYS\"");
+    session = session.with_launcher(Arc::new(launcher.clone()));
+    let long_text = "a".repeat(5_000);
+    let long_tool = "t".repeat(5_000);
+    session.replace_history(vec![
+        Msg::System("SYS".into()),
+        Msg::User("u1".into()),
+        Msg::Assistant(AssistantMsg {
+            text: Some(long_text.clone()),
+            reasoning: None,
+            tool_calls: vec![ToolCall {
+                id: "c1".into(),
+                name: "bash".into(),
+                arguments: "{}".into(),
+            }],
+        }),
+        Msg::Tool {
+            tool_call_id: "c1".into(),
+            name: "bash".into(),
+            content: long_tool.clone(),
+            display: None,
+            status: ToolStatus::Success,
+        },
+    ]);
+    let cancel = Cancel::new();
+    let mut ui = ScriptedUi::new(vec![]);
+
+    session.compact(&mut ui, &cancel).unwrap();
+
+    let bodies = launcher.bodies();
+    let messages = bodies[0]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 5);
+    assert_eq!(messages[0]["content"], "SYS");
+    assert_eq!(messages[1]["content"], "u1");
+    assert_eq!(messages[2]["content"].as_str(), Some(long_text.as_str()));
+    assert_eq!(messages[3]["content"].as_str(), Some(long_tool.as_str()));
+    assert_eq!(messages[4]["content"], rho::context::DEFAULT_COMPACT_PROMPT);
+}
+
+#[test]
+fn compact_without_history_reports_and_sends_nothing() {
+    let launcher = RecordingLauncher::new(vec![]);
+    let mut session = session();
+    session = session.with_launcher(Arc::new(launcher.clone()));
+    let cancel = Cancel::new();
+    let mut ui = ScriptedUi::new(vec![]);
+
+    session.compact(&mut ui, &cancel).unwrap();
+
+    assert_eq!(launcher.bodies().len(), 0);
     assert!(ui
         .rendered
         .iter()

@@ -62,9 +62,6 @@ pub struct CompactConfig {
     /// 省略时用内置文案（`context::DEFAULT_COMPACT_PROMPT`）。
     #[serde(default)]
     pub prompt: Option<String>,
-    /// 压缩时原样保留的最近轮数；省略时用 2。
-    #[serde(default)]
-    pub keep_turns: Option<usize>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
