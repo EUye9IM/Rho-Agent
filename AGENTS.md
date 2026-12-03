@@ -76,11 +76,13 @@ qemu-x86_64 -cpu qemu64 ./rho --config <https-config>
 ```text
 main → config
      → repl → commands → chat → provider → sse
+            │             ├→ prompt → message
             │             ├→ tools (bash/read/write/edit) → term
             │             └→ ui → completion / render
             └→ ui → completion / render
 
-chat 与 provider 共享 message；provider 不再依赖 chat；provider 只依赖 tools 的 ToolSpec。
+chat 与 provider 共享 message；prompt 持有会话消息，压缩仍由 chat 编排；
+provider 不再依赖 chat；provider 只依赖 tools 的 ToolSpec。
 completion 定义补全协议与 `@` 路径候选；commands 生成命令候选，ui 只适配 rustyline。
 ```
 

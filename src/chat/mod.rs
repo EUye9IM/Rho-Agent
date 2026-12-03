@@ -13,6 +13,7 @@ pub use crate::message::{AssistantMsg, Msg, TokenUsage, ToolCall};
 
 use crate::config::{self, Config, Provider, Selection};
 use crate::context;
+use crate::prompt::PromptContext;
 use crate::provider::{self, ProviderAdapter, StreamEvent};
 use crate::render::{self, RenderEvent};
 use crate::store;
@@ -31,12 +32,6 @@ const COMPACT_CANCELLED_MSG: &str = "已取消压缩";
 const COMPACT_EMPTY_MSG: &str = "历史不足以压缩（可压缩的轮次不足）";
 /// 摘要请求没有返回正文时展示的提示。
 const COMPACT_EMPTY_RESULT_MSG: &str = "压缩返回空内容，历史未改动";
-
-fn system_history(prompt: Option<&str>) -> Vec<Msg> {
-    prompt
-        .map(|p| vec![Msg::System(p.to_string())])
-        .unwrap_or_default()
-}
 
 /// 一次流式请求的启动边界：生产实现起 worker 线程跑真实 HTTP；
 /// 测试实现注入预编排事件序列（无网络）。
@@ -86,8 +81,8 @@ pub struct Session {
     tools: ToolRegistry,
     /// rho 启动目录，用于解析工具的相对路径。
     cwd: PathBuf,
-    /// 只由 agent loop 写入；对外只读，保证 tool_calls 与 Tool 结果的配对不变式。
-    history: Vec<Msg>,
+    /// 模型可见的会话消息；只由 agent loop 写入，对外只读。
+    context: PromptContext,
     /// 会话文件路径；None 表示纯内存会话（测试与未启用持久化时）。
     store: Option<PathBuf>,
     /// 写盘失败已提示过：同一进程内只提示一次。
@@ -116,9 +111,9 @@ pub enum TurnEnd {
 
 impl Session {
     /// thinking 已在 main 层校验并写入 selection.thinking（resolve_thinking，非法 exit 2）。
-    /// history 以 cfg.system_prompt 播种（Msg::System；省略则不含 system 消息）。
+    /// context 以 cfg.system_prompt 播种（Msg::System；省略则不含 system 消息）。
     pub fn new(cfg: Config, selection: Selection, adapter: Arc<dyn ProviderAdapter>) -> Self {
-        let history = system_history(cfg.system_prompt.as_deref());
+        let context = PromptContext::new(cfg.system_prompt.as_deref());
         Self {
             cfg,
             selection,
@@ -126,7 +121,7 @@ impl Session {
             launcher: Arc::new(WorkerLauncher),
             tools: ToolRegistry::builtin(),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            history,
+            context,
             store: None,
             save_failed: false,
         }
@@ -134,7 +129,7 @@ impl Session {
 
     /// 只读历史（测试与 REPL 检查用）；写入路径留在 agent loop 内。
     pub fn history(&self) -> &[Msg] {
-        &self.history
+        self.context.messages()
     }
 
     /// 当前配置（命令层与补全快照读取）。
@@ -170,14 +165,14 @@ impl Session {
     /// 文件里的 `Msg::System` / `Msg::Summary` 原样保留：会话是自包含的，
     /// 后续压缩语义变更不影响已存下的摘要。
     pub fn replace_history(&mut self, history: Vec<Msg>) {
-        self.history = history;
+        self.context = PromptContext::from_messages(history);
     }
 
     /// 把历史重放到终端：`-c` 恢复后进 REPL 之前调用。
     /// `Msg::System` 不重放（原会话启动时也没有显示过），其余按原顺序交给渲染器，
     /// 与当时的屏幕输出走同一条路径。
     pub fn replay(&self, ui: &mut dyn Ui) {
-        for msg in &self.history {
+        for msg in self.context.messages() {
             match msg {
                 Msg::System(_) => {}
                 Msg::Summary(text) => emit(ui, RenderEvent::Summary(text.clone())),
@@ -232,7 +227,7 @@ impl Session {
     /// 写一次全量快照。写盘失败不影响对话：同一进程内只提示一次。
     fn save(&mut self, ui: &mut dyn Ui) {
         let Some(path) = &self.store else { return };
-        if let Err(e) = store::save(path, &self.history) {
+        if let Err(e) = store::save(path, self.context.messages()) {
             if !self.save_failed {
                 self.save_failed = true;
                 emit(
@@ -248,7 +243,7 @@ impl Session {
 
     /// `/clear`：历史重置为仅含 system 消息（播种语义同 new），并立即落盘。
     pub fn clear(&mut self, ui: &mut dyn Ui) {
-        self.history = system_history(self.cfg.system_prompt.as_deref());
+        self.context.reset(self.cfg.system_prompt.as_deref());
         self.save(ui);
     }
 
@@ -263,8 +258,11 @@ impl Session {
             .compact
             .keep_turns
             .unwrap_or(context::DEFAULT_KEEP_TURNS);
-        let Some(plan) = context::plan(&self.history, keep, self.selection.model.context_window)
-        else {
+        let Some(plan) = context::plan(
+            self.context.messages(),
+            keep,
+            self.selection.model.context_window,
+        ) else {
             emit(ui, RenderEvent::Error(COMPACT_EMPTY_MSG.into()));
             return Ok(());
         };
@@ -298,10 +296,12 @@ impl Session {
                     return Ok(());
                 };
                 let before = crate::render::compact_tokens(context::estimate_tokens(
-                    &self.history[start..end],
+                    &self.context.messages()[start..end],
                 ));
                 let after = crate::render::compact_tokens(context::estimate_text(&summary));
-                self.history.splice(start..end, [Msg::Summary(summary)]);
+                self.context
+                    .messages
+                    .splice(start..end, [Msg::Summary(summary)]);
                 emit(
                     ui,
                     RenderEvent::Notice(format!(
@@ -326,7 +326,7 @@ impl Session {
             .and_then(|level| self.selection.model.thinking.get(level));
         let tools = self.tools.specs();
         self.adapter.build_body(
-            &self.history,
+            self.context.messages(),
             &self.selection.model,
             &self.selection.model_id,
             thinking,

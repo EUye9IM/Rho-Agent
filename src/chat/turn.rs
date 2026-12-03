@@ -38,7 +38,8 @@ impl Session {
     /// 会话内第几条用户输入；`/clear` 重置历史后自然归零。
     /// 失败/取消的回合同样计入（回合入口就写入 User 消息）。
     fn turns(&self) -> u32 {
-        self.history
+        self.context
+            .messages
             .iter()
             .filter(|m| matches!(m, Msg::User(_)))
             .count() as u32
@@ -79,7 +80,7 @@ impl Session {
     ) -> ChatResult<TurnEnd> {
         // 本轮工具步数（每次用户输入触发的回合局部计数）。
         let mut steps: u32 = 0;
-        self.history.push(Msg::User(input.to_string()));
+        self.context.messages.push(Msg::User(input.to_string()));
         // 用户输入已入历史：先落盘，后面即使请求失败也能恢复到这一轮。
         self.save(ui);
 
@@ -109,7 +110,7 @@ impl Session {
             }
 
             if msg.tool_calls.is_empty() {
-                self.history.push(Msg::Assistant(msg));
+                self.context.messages.push(Msg::Assistant(msg));
                 // 回合终态：历史里没有未配对的 tool_calls。
                 self.save(ui);
                 // 若恰在此窗口收到第二次 Ctrl-C，直接走退出，不等下一次输入。
@@ -132,7 +133,7 @@ impl Session {
             }
 
             let tool_calls = msg.tool_calls.clone();
-            self.history.push(Msg::Assistant(msg));
+            self.context.messages.push(Msg::Assistant(msg));
 
             let phase = self.run_tool_calls(ui, cancel, &mut steps, &tool_calls);
             // 一批工具调用返回时，所有 tool_calls 都已配上 Tool 消息（含占位），

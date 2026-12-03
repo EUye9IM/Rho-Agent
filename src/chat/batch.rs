@@ -156,7 +156,7 @@ impl Session {
                 status: result.status,
             },
         );
-        self.history.push(Msg::Tool {
+        self.context.messages.push(Msg::Tool {
             tool_call_id: call_id.to_string(),
             name: name.to_string(),
             content: result.output,
@@ -182,7 +182,7 @@ impl Session {
                     status,
                 },
             );
-            self.history.push(Msg::Tool {
+            self.context.messages.push(Msg::Tool {
                 tool_call_id: call.id.clone(),
                 name: call.name.clone(),
                 content: content.to_string(),
