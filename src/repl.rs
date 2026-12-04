@@ -20,14 +20,22 @@ pub enum ReplExit {
 pub fn run(ui: &mut dyn Ui, mut session: Session, cancel: &Cancel) -> Result<(), ReplExit> {
     // 上一次空行 Ctrl-C 的时刻；仅在本窗口内再按一次才退出。
     let mut ctrl_c_armed: Option<Instant> = None;
+    // 初始提示、回合或命令之后打状态行；Ctrl-C/空输入重试不重复打。
+    let mut status_pending = true;
     loop {
         // 上一轮清理期间记录的 quit：不等下一次输入，立即退出。
         if cancel.is_quit() {
             return Err(ReplExit::Quit);
         }
 
+        if status_pending {
+            ui.print(&RenderEvent::Status(session.status_line()));
+            check_fatal(ui)?;
+        }
+
         let outcome = ui.read_line(commands::completion_provider(&session));
         check_fatal(ui)?;
+        status_pending = false;
         match outcome {
             ReadOutcome::Eof => {
                 ui.set_ctrl_c_hint(false);
@@ -57,6 +65,7 @@ pub fn run(ui: &mut dyn Ui, mut session: Session, cancel: &Cancel) -> Result<(),
                 if trimmed.is_empty() {
                     continue;
                 }
+                status_pending = true;
                 // 命令的 `/` 必须紧贴行首：行首留空白就让整行按普通输入发送，
                 // 这样 `/home/x` 这类路径可以直接交给模型。
                 if line.starts_with('/') {
@@ -81,7 +90,7 @@ pub fn run(ui: &mut dyn Ui, mut session: Session, cancel: &Cancel) -> Result<(),
                 if cancel.is_quit() {
                     return Err(ReplExit::Quit);
                 }
-                // 回合结束时 chat 已补上状态栏（含行首收尾），这里不需要再补换行。
+                // 状态栏在下一轮提示符前统一输出。
                 match turn {
                     Ok(TurnEnd::Fatal(e)) => return Err(ReplExit::Fatal(e)),
                     Ok(_) => {}

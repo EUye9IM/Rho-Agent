@@ -22,7 +22,7 @@ Implementation: [docs/architecture.md](docs/architecture.md).
 - **Predictable Ctrl-C** — first Ctrl-C cancels the current stream/tool and returns you to the prompt (cancellation takes effect between chunks; if the connection stalls, the background reader ends once the next data arrives or the idle timeout hits), second one exits; at the idle prompt two empty-line Ctrl-C within two seconds exit (the first shows a gray hint). The conversation history is always left in a protocol-valid state.
 - **Tab completion** — slash command names and the arguments of `/model`, `/provider` and `/thinking` complete from the current session state, and tokens starting with `@` complete filesystem paths relative to the startup directory (the `@` stays in the submitted text); command candidates refresh after a provider or model switch.
 - **Manual context compaction** — `/compact` asks the model for a structured checkpoint of the conversation and replaces everything after the system message with it; the request reuses the current history unchanged so its prefix can hit the prompt cache, and the instruction is configurable.
-- **Per-turn status line** — each turn ends with one dim line showing the turn number, model, thinking level, prompt-cache hit rate and context usage.
+- **Status line on fresh prompts** — before the initial prompt and after each turn or command, one dim line shows the current model, thinking level, the last completed turn's cache hit rate and context usage, and the retained user-input count. Ctrl-C and empty-input retries do not print it again.
 - **One resumable session** — every turn is snapshotted to `$XDG_STATE_HOME/rho/session.json`; `rho -c` reloads it and replays the history (prompt/input lines, dimmed reasoning, colored tool results) before the first prompt.
 - **Strict config validation** — unknown fields, dangling references and missing required fields fail loudly with the config path (TOML syntax errors also include a line number), exit code 2.
 
@@ -125,7 +125,7 @@ A line is parsed as a command only when `/` sits in the very first column. Leave
 
 ### Status line
 
-Every turn ends with one dim line:
+Every fresh prompt is preceded by one dim line:
 
 ```
 ── #3 · deepseek/deepseek-flash · high · 53% · 12.4k/1M (1.2%)
@@ -133,13 +133,13 @@ Every turn ends with one dim line:
 
 | Field | Meaning |
 |---|---|
-| `#3` | The turn number: how many user inputs this session has handled. `/clear` resets the history, so the next turn is `#1` again. |
-| model id | The active model (`/model` switch applies to the next turn). |
+| `#3` | User inputs still present in history. Before the first turn it is `#0`; `/clear` and compaction reset it. |
+| model id | The active model; a `/model` switch shows up at the next prompt. |
 | thinking level | The active level; omitted when the model declares no levels. |
 | `53%` | Prompt-cache hit rate: cached input tokens over input tokens. Omitted when the provider reports no cache statistics (for example a gateway that does not send `usage`). |
-| `12.4k/1M (1.2%)` | Tokens used by the last completed request of the turn over the model's `context_window`. `上下文 —` when the turn produced no completed request. |
+| `12.4k/1M (1.2%)` | Tokens used by the last completed request of the latest turn over the model's `context_window`. `上下文 —` before the first completed request, after a failed/cancelled turn without usage, or after `/clear`/`/compact`/a model switch. |
 
-Failed and cancelled turns also end with a status line, using the last completed request of that turn (or `上下文 —` if the turn was cancelled before any request finished). Slash commands, `/exit`, Ctrl-D and the second Ctrl-C do not print one. Token counts use `k`/`M` units above a thousand.
+The line is printed before the initial prompt and after turns or slash commands; empty input and Ctrl-C retries keep the existing prompt without adding another line. Ctrl-D and the second empty-line Ctrl-C exit. Token counts use `k`/`M` units above a thousand.
 
 ## Configuration
 

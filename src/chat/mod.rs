@@ -83,6 +83,8 @@ pub struct Session {
     cwd: PathBuf,
     /// 模型可见的会话消息；只由 agent loop 写入，对外只读。
     context: PromptContext,
+    /// 最近一次回合最后一次成功请求的用量；提示符前的状态行使用。
+    last_usage: Option<TokenUsage>,
     /// 会话文件路径；None 表示纯内存会话（测试与未启用持久化时）。
     store: Option<PathBuf>,
     /// 写盘失败已提示过：同一进程内只提示一次。
@@ -122,6 +124,7 @@ impl Session {
             tools: ToolRegistry::builtin(),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             context,
+            last_usage: None,
             store: None,
             save_failed: false,
         }
@@ -166,6 +169,7 @@ impl Session {
     /// 后续压缩语义变更不影响已存下的摘要。
     pub fn replace_history(&mut self, history: Vec<Msg>) {
         self.context = PromptContext::from_messages(history);
+        self.last_usage = None;
     }
 
     /// 把历史重放到终端：`-c` 恢复后进 REPL 之前调用。
@@ -244,6 +248,7 @@ impl Session {
     /// `/clear`：历史重置为仅含 system 消息（播种语义同 new），并立即落盘。
     pub fn clear(&mut self, ui: &mut dyn Ui) {
         self.context.reset(self.cfg.prompt.system.as_deref());
+        self.last_usage = None;
         self.save(ui);
     }
 
@@ -294,6 +299,7 @@ impl Session {
                 self.context
                     .messages
                     .splice(start..end, [Msg::Summary(summary)]);
+                self.last_usage = None;
                 emit(
                     ui,
                     RenderEvent::Notice(format!(
@@ -333,6 +339,7 @@ impl Session {
         let adapter = provider::adapter_for(&selection.provider)?;
         self.selection = selection;
         self.adapter = adapter;
+        self.last_usage = None;
         Ok(())
     }
 
@@ -341,6 +348,7 @@ impl Session {
     pub fn switch_model(&mut self, id: &str) -> Result<(), String> {
         let selection = config::switch_model_selection(&self.cfg, &self.selection.provider_id, id)?;
         self.selection = selection;
+        self.last_usage = None;
         Ok(())
     }
 

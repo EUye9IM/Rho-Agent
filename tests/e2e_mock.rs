@@ -932,7 +932,7 @@ fn bash_large_output_is_truncated_once_with_accurate_count() {
 }
 
 #[test]
-fn repl_ends_each_turn_with_a_status_line() {
+fn repl_prints_status_before_each_prompt() {
     let server = start_server(vec![text_response("one line")]);
     let session = session_for(server.base_url(), "", "");
     let cancel = Cancel::new();
@@ -943,31 +943,47 @@ fn repl_ends_each_turn_with_a_status_line() {
 
     repl::run(&mut ui, session, &cancel).unwrap();
 
+    let statuses: Vec<&rho::render::StatusLine> = ui
+        .rendered
+        .iter()
+        .filter_map(|e| match e {
+            RenderEvent::Status(status) => Some(status),
+            _ => None,
+        })
+        .collect();
+    // 初始提示符前一次，回合结束后的下一次提示符前一次。
+    assert_eq!(statuses.len(), 2);
+    assert_eq!(statuses[0].turn, 0);
+    assert_eq!(statuses[0].model, "mock/m");
+    // mock 没带 usage chunk：用量段显示未知，而不是沿用旧值。
+    assert_eq!(statuses[0].usage, None);
+    assert_eq!(statuses[1].turn, 1);
+    assert_eq!(statuses[1].model, "mock/m");
+    assert_eq!(statuses[1].usage, None);
+
     let text = ui
         .rendered
         .iter()
         .position(|e| matches!(e, RenderEvent::TextDelta(s) if s == "one line"))
         .unwrap();
-    let status = ui
+    let first_status = ui
         .rendered
         .iter()
         .position(|e| matches!(e, RenderEvent::Status(_)))
         .unwrap();
-    assert!(text < status);
-    // 斜杠命令不打状态栏，最后一个事件就是本回合的状态栏。
-    match ui.rendered.last() {
-        Some(RenderEvent::Status(s)) => {
-            assert_eq!(s.turn, 1);
-            assert_eq!(s.model, "mock/m");
-            // mock 没带 usage chunk：用量段显示未知，而不是沿用旧值。
-            assert_eq!(s.usage, None);
-        }
-        other => panic!("unexpected last event: {other:?}"),
-    }
+    let second_status = ui
+        .rendered
+        .iter()
+        .enumerate()
+        .skip(first_status + 1)
+        .find_map(|(i, e)| matches!(e, RenderEvent::Status(_)).then_some(i))
+        .unwrap();
+    assert!(first_status < text);
+    assert!(text < second_status);
 }
 
 #[test]
-fn status_line_carries_upstream_usage() {
+fn status_line_exposes_upstream_usage() {
     let server = start_server(vec![text_response_with_usage("done")]);
     let mut session = session_for(server.base_url(), "", "");
     let cancel = Cancel::new();
@@ -975,17 +991,13 @@ fn status_line_carries_upstream_usage() {
 
     session.turn(&mut ui, &cancel, "go").unwrap();
 
-    match ui.rendered.last() {
-        Some(RenderEvent::Status(s)) => {
-            let usage = s.usage.expect("usage from the final chunk");
-            assert_eq!(usage.input, 120);
-            assert_eq!(usage.output, 30);
-            assert_eq!(usage.total, 150);
-            assert_eq!(usage.cached_input, Some(96));
-            assert_eq!(s.context_window, 10_000);
-        }
-        other => panic!("unexpected last event: {other:?}"),
-    }
+    let status = session.status_line();
+    let usage = status.usage.expect("usage from the final chunk");
+    assert_eq!(usage.input, 120);
+    assert_eq!(usage.output, 30);
+    assert_eq!(usage.total, 150);
+    assert_eq!(usage.cached_input, Some(96));
+    assert_eq!(status.context_window, 10_000);
 }
 
 #[test]

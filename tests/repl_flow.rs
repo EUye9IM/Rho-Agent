@@ -105,6 +105,36 @@ fn slash_commands_then_exit() {
 }
 
 #[test]
+fn prompt_status_reflects_model_and_thinking_switch() {
+    let mut ui = ScriptedUi::new(vec![
+        ReadOutcome::Line("/model mock/n".into()),
+        ReadOutcome::Line("/thinking low".into()),
+        ReadOutcome::Line("/exit".into()),
+    ]);
+    let cancel = Cancel::new();
+    repl::run(&mut ui, session_from(TWO_PROVIDERS), &cancel).unwrap();
+
+    let statuses: Vec<_> = ui
+        .rendered
+        .iter()
+        .filter_map(|e| match e {
+            RenderEvent::Status(status) => Some(status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(statuses.len(), 3);
+    // 初始提示符前：默认模型与 thinking_default。
+    assert_eq!(statuses[0].model, "mock/m");
+    assert_eq!(statuses[0].thinking.as_deref(), Some("high"));
+    // /model 之后的下一次提示符前：新模型。
+    assert_eq!(statuses[1].model, "mock/n");
+    assert_eq!(statuses[1].thinking.as_deref(), Some("high"));
+    // /thinking 之后的下一次提示符前：新档位。
+    assert_eq!(statuses[2].model, "mock/n");
+    assert_eq!(statuses[2].thinking.as_deref(), Some("low"));
+}
+
+#[test]
 fn compact_without_enough_history_reports_error() {
     let mut ui = ScriptedUi::new(vec![
         ReadOutcome::Line("/compact".into()),
@@ -121,11 +151,6 @@ fn compact_without_enough_history_reports_error() {
         .rendered
         .iter()
         .any(|e| matches!(e, RenderEvent::Error(t) if t.contains("用法：/compact"))));
-    // 命令不产生回合状态栏。
-    assert!(!ui
-        .rendered
-        .iter()
-        .any(|e| matches!(e, RenderEvent::Status(_))));
 }
 
 #[test]
@@ -143,12 +168,13 @@ fn leading_space_sends_the_line_as_input() {
         .rendered
         .iter()
         .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("命令："))));
-    let turns = ui
+    // 三行输入各自在提示符前打了一次状态行。
+    let prompts = ui
         .rendered
         .iter()
         .filter(|e| matches!(e, RenderEvent::Status(_)))
         .count();
-    assert_eq!(turns, 2);
+    assert_eq!(prompts, 3);
 }
 
 #[test]
@@ -170,18 +196,13 @@ fn help_and_model_list_follow_current_provider() {
         .collect();
     // mock/m 声明了思考档位，help 应包含 /thinking。
     assert!(text.contains("/thinking"));
-    // 用量只在回合结束的状态栏展示，不是命令。
+    // 用量只在提示符前的状态行展示，不是命令。
     assert!(!text.contains("/usage"));
     assert!(text.contains("/compact"));
     // /model 只列当前 provider 的模型。
     assert!(text.contains("mock/m"));
     assert!(text.contains("mock/n"));
     assert!(!text.contains("other/m2"));
-    // 斜杠命令不触发状态栏，只有对话回合才有。
-    assert!(!ui
-        .rendered
-        .iter()
-        .any(|e| matches!(e, RenderEvent::Status(_))));
 }
 
 #[test]
@@ -383,7 +404,18 @@ fn double_empty_interrupt_exits() {
     ]);
     assert!(repl::run(&mut ui, session(), &cancel).is_ok());
     // 第二次空行 Ctrl-C 已退出：后面的 /help 不该被执行。
-    assert!(ui.rendered.is_empty());
+    assert!(!ui
+        .rendered
+        .iter()
+        .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("命令："))));
+    // 第一次 Ctrl-C 后的重试不重复打状态行，只有初始那一条。
+    assert_eq!(
+        ui.rendered
+            .iter()
+            .filter(|e| matches!(e, RenderEvent::Status(_)))
+            .count(),
+        1
+    );
     assert_eq!(ui.hints, vec![true, false]);
 }
 

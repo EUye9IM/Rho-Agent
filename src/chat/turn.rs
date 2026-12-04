@@ -35,7 +35,7 @@ pub(super) enum StreamOutcome {
 }
 
 impl Session {
-    /// 会话内第几条用户输入；`/clear` 重置历史后自然归零。
+    /// 当前历史中的用户输入条数；`/clear` 与压缩后自然归零。
     /// 失败/取消的回合同样计入（回合入口就写入 User 消息）。
     fn turns(&self) -> u32 {
         self.context
@@ -45,28 +45,23 @@ impl Session {
             .count() as u32
     }
 
-    /// 回合结束状态栏的内容：选择来自 selection，轮次来自历史，用量由调用方传入。
-    fn status_line(&self, usage: Option<TokenUsage>) -> StatusLine {
+    /// 提示符前状态栏的内容：选择来自 selection，轮次来自历史，用量取最近一次回合。
+    pub fn status_line(&self) -> StatusLine {
         StatusLine {
             turn: self.turns(),
             model: self.selection.model_id.clone(),
             thinking: self.selection.thinking.clone(),
-            usage,
+            usage: self.last_usage,
             context_window: self.selection.model.context_window,
         }
     }
 
     /// agent 工具循环：一次用户输入触发一个回合。
-    /// 回合结束（除 fatal 与退出路径）补一条状态栏事件；用量随回合结束一次性交付，
-    /// 不进会话状态。
+    /// 状态行不再随回合结束输出；REPL 在每次提示符前读取 `status_line()`。
     pub fn turn(&mut self, ui: &mut dyn Ui, cancel: &Cancel, input: &str) -> ChatResult<TurnEnd> {
-        // 只在本回合内有效：最近一次成功请求的用量。
         let mut usage: Option<TokenUsage> = None;
         let end = self.turn_inner(ui, cancel, input, &mut usage)?;
-        // 终端写失败时再写只会重复失败：状态栏跳过。
-        if !matches!(end, TurnEnd::Fatal(_)) {
-            emit(ui, RenderEvent::Status(self.status_line(usage)));
-        }
+        self.last_usage = usage;
         Ok(end)
     }
 

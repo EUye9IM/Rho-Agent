@@ -1,4 +1,4 @@
-//! 渲染：思考暗淡色、正文原样、提示符/输入着色、工具行与结果状态色、回合状态栏。
+//! 渲染：思考暗淡色、正文原样、提示符/输入着色、工具行与结果状态色、提示符前状态栏。
 //! 颜色固定。
 //!
 //! `Renderer` 是有状态格式化器：跨事件维护当前样式块，把「进入块」与「离开块」
@@ -17,8 +17,8 @@ pub enum RenderEvent {
     ReasoningDelta(String),
     /// 正文增量（原样输出，不渲染 markdown）
     TextDelta(String),
-    /// 回合结束状态栏：先确保行首（收起思考块、必要时补换行），再输出暗淡单行。
-    /// 回合的每条结束路径都发它，被取消的回合同样有（半截正文不再贴住提示符）。
+    /// 提示符前状态栏：先确保行首（收起思考块、必要时补换行），再输出暗淡单行。
+    /// REPL 在初始提示、回合或命令之后的新提示前发它，保证半截正文不会贴住提示符。
     Status(StatusLine),
     /// 工具调用行：`→ <工具名>: <摘要>`
     ToolCall { name: String, summary: String },
@@ -88,15 +88,15 @@ pub fn tool_result_block(content: &str, status: ToolStatus) -> String {
     }
 }
 
-/// 回合结束状态栏的内容。数值由 agent loop 装配，格式化全在本模块。
+/// 提示符前状态栏的内容。数值由 `Session::status_line` 装配，格式化全在本模块。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusLine {
-    /// 会话内第几条用户输入（`/clear` 后归零）
+    /// 当前历史中的用户输入条数（`/clear` 与压缩后归零）
     pub turn: u32,
     pub model: String,
     /// 当前思考档位；模型未声明档位表时为 None
     pub thinking: Option<String>,
-    /// 本回合最近一次成功请求的用量；None 表示本轮没有完成的请求或上游未返回
+    /// 最近一次回合中最后一次成功请求的用量；None 表示还没有成功请求或上游未返回
     pub usage: Option<TokenUsage>,
     pub context_window: u64,
 }
@@ -262,7 +262,7 @@ impl Renderer {
                 }
             }
             RenderEvent::UserInput(text) => {
-                // 重放没有回合状态栏收尾：半截正文或思考块必须先折行。
+                // 重放没有提示符状态栏收尾：半截正文或思考块必须先折行。
                 self.ensure_line_start(&mut out.stdout);
                 out.stdout.push_str(&prompt(PROMPT));
                 out.stdout.push_str(&input(text));
@@ -299,7 +299,7 @@ impl Renderer {
     }
 
     /// 让下一个事件从行首开始：块还开着就先收尾并补一个换行。
-    /// 实时路径的收尾由回合状态栏负责；重放与用户输入行走这里。
+    /// 实时路径的收尾由提示符状态栏负责；重放与用户输入行走这里。
     fn ensure_line_start(&mut self, stdout: &mut String) {
         let open = self.block != Block::Idle;
         self.close(stdout);
