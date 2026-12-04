@@ -108,7 +108,7 @@ completion 定义补全协议与 `@` 路径候选；commands 生成命令候选�
 - 外部配置**完全替换**内置配置，不合并。
 - 严格校验：未知字段、悬空引用、缺失必填项都报错；语义错误一次收集全部，TOML 语法/反序列化错误按首个报告。
 - `${VAR}` 只用于 header 值展开；缺失变量报错；明文密钥要告警。
-- `[compact]` 是压缩参数：`prompt` 省略时用 `context::DEFAULT_COMPACT_PROMPT`（与内置 TOML 保持一致，有测试护栏），该字段参与严格校验。
+- `[prompt]` 集中放提示词：`system` 省略则请求不含 system 消息；`compact` 省略时用 `context::DEFAULT_COMPACT_PROMPT`（与内置 TOML 保持一致，有测试护栏）。两字段都参与严格校验。
 - 退出码：`0` 正常退出，`1` REPL 内部错误，`2` 参数/配置/供应商不可用等用法错误。
 - 不做隐式供应商分支；`protocol` 显式选择 `openai_chat` / `openai_responses`，同协议族新供应商只加配置，新增协议族才改 adapter。
 

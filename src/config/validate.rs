@@ -124,9 +124,9 @@ pub fn validate(cfg: &Config) -> Result<(), Vec<ValidationError>> {
             errs.push(err("max_tool_steps", "必须大于 0"));
         }
     }
-    if let Some(prompt) = &cfg.compact.prompt {
+    if let Some(prompt) = &cfg.prompt.compact {
         if prompt.trim().is_empty() {
-            errs.push(err("compact.prompt", "必填字段不能为空"));
+            errs.push(err("prompt.compact", "必填字段不能为空"));
         }
     }
     for (i, endpoint) in cfg.dns.iter().enumerate() {

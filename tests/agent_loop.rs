@@ -776,7 +776,7 @@ fn compact_uses_configured_prompt() {
         vec![text_final("a2")],
         vec![text_final("CHECKPOINT")],
     ]);
-    let mut session = session_with("[compact]\nprompt = \"SUM\"");
+    let mut session = session_with("[prompt]\ncompact = \"SUM\"");
     session = session.with_launcher(Arc::new(launcher.clone()));
     let cancel = Cancel::new();
     let mut ui = ScriptedUi::new(vec![]);
@@ -797,7 +797,7 @@ fn compact_uses_configured_prompt() {
 fn compact_keeps_system_at_the_front() {
     let launcher =
         RecordingLauncher::new(vec![vec![text_final("a1")], vec![text_final("CHECKPOINT")]]);
-    let mut session = session_with("system_prompt = \"SYS\"");
+    let mut session = session_with("[prompt]\nsystem = \"SYS\"");
     session = session.with_launcher(Arc::new(launcher.clone()));
     let cancel = Cancel::new();
     let mut ui = ScriptedUi::new(vec![]);
@@ -824,7 +824,7 @@ fn compact_keeps_system_at_the_front() {
 #[test]
 fn compact_sends_long_history_untrimmed() {
     let launcher = RecordingLauncher::new(vec![vec![text_final("CHECKPOINT")]]);
-    let mut session = session_with("system_prompt = \"SYS\"");
+    let mut session = session_with("[prompt]\nsystem = \"SYS\"");
     session = session.with_launcher(Arc::new(launcher.clone()));
     let long_text = "a".repeat(5_000);
     let long_tool = "t".repeat(5_000);
@@ -1088,6 +1088,6 @@ fn clear_writes_snapshot_without_history() {
 
     let saved = rho::store::load(&path).unwrap();
     let _ = std::fs::remove_file(&path);
-    assert!(saved.is_empty(), "测试配置没有 system_prompt");
+    assert!(saved.is_empty(), "测试配置没有 prompt.system");
     assert!(session.history().is_empty());
 }

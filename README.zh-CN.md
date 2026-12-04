@@ -114,7 +114,7 @@ rho --init           # 生成默认配置文件到 ~/.config/rho/config.toml
 | `/provider [id]` | 切换供应商；不带参数时列出全部供应商（不可用者标注缺失变量）。 |
 | `/thinking [level]` | 切换思考档位；模型未声明档位时从 `/help` 中省略该命令。 |
 | `/compact` | 把 system 之后的内容全部换成一条检查点摘要。 |
-| `/clear` | 重置为配置的 `system_prompt`（未配置则为空）。 |
+| `/clear` | 重置为配置的 `prompt.system`（未配置则为空）。 |
 | `/help` | 显示帮助。 |
 | `/exit` | 退出（Ctrl-D 同样正常退出；提示符下 2 秒内连按两次空行 Ctrl-C 也退出，第一次会显示灰色提示）。 |
 
@@ -147,12 +147,12 @@ rho --init           # 生成默认配置文件到 ~/.config/rho/config.toml
 ```toml
 default_provider = "deepseek"
 default_model    = "deepseek/deepseek-v4-pro"   # 与 default_provider 冲突时以模型为准
-system_prompt    = "你是 rho，一个轻量本地运维助手。"  # 省略则请求不含 system 消息
 max_tool_steps   = 100
 dns              = ["https://223.5.5.5/dns-query"]  # 可选：优先使用的 DoH 解析器
 
-[compact]
-# prompt = "..."                                 # 检查点指令；省略则用内置文案
+[prompt]
+system = "你是 rho，一个本地 AI agent。"  # 省略则请求不含 system 消息
+# compact = "..."                                # 检查点指令；省略则用内置文案
 
 [providers.deepseek]
 protocol = "openai_chat"                        # openai_chat 或 openai_responses
@@ -185,7 +185,7 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 - 认证 header 中的 `${VAR}` 在选择供应商时逐个展开：变量缺失只让该供应商不可用，不影响其他供应商——除非该供应商是被显式指定的。
 - 思考档位的值是 JSON 对象片段，请求时顶层合并进 body；档位名由配置自定义。
 - `compat` 按供应商声明与 OpenAI 标准的差异：`echo_reasoning` 把 `reasoning_content` 随历史回传（OpenAI 推理模型不返回思维链，也没这个字段）。省略整段即 OpenAI 标准行为；内置 DeepSeek 配置打开了 `echo_reasoning`。
-- `/compact` 把当前历史原样 + 末尾一条 `compact.prompt` 发给模型；不裁剪工具结果、正文或更早的轮次。成功后 system 保留，system 之后全部换成一条检查点消息，下一轮请求即 system + 检查点 + 新的用户问题。失败、空回复或取消都不改动历史。原样复用前缀可以命中供应商的缓存；完整前缀超过窗口时请求失败，用 `/clear` 重开。
+- `/compact` 把当前历史原样 + 末尾一条 `prompt.compact` 发给模型；不裁剪工具结果、正文或更早的轮次。成功后 system 保留，system 之后全部换成一条检查点消息，下一轮请求即 system + 检查点 + 新的用户问题。失败、空回复或取消都不改动历史。原样复用前缀可以命中供应商的缓存；完整前缀超过窗口时请求失败，用 `/clear` 重开。
 - `dns` 是可选的 DoH 端点列表，配置后按声明顺序优先解析，端点全部失败才回退系统解析器；端点主机必须是 IP 字面量（形如 `https://223.5.5.5/dns-query`，IPv6 写成 `https://[2400:3200::1]/dns-query`）。成功结果按应答 TTL 缓存。Android/Termux 没有 `/etc/resolv.conf`，musl 静态构建的域名解析依赖这一项。
 - 校验严格：未知字段、悬空引用、缺失必填字段直接拒绝启动（退出码 2，并给出配置路径；TOML 语法错误另带行号）。
 

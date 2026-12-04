@@ -111,9 +111,9 @@ pub enum TurnEnd {
 
 impl Session {
     /// thinking 已在 main 层校验并写入 selection.thinking（resolve_thinking，非法 exit 2）。
-    /// context 以 cfg.system_prompt 播种（Msg::System；省略则不含 system 消息）。
+    /// context 以 cfg.prompt.system 播种（Msg::System；省略则不含 system 消息）。
     pub fn new(cfg: Config, selection: Selection, adapter: Arc<dyn ProviderAdapter>) -> Self {
-        let context = PromptContext::new(cfg.system_prompt.as_deref());
+        let context = PromptContext::new(cfg.prompt.system.as_deref());
         Self {
             cfg,
             selection,
@@ -243,7 +243,7 @@ impl Session {
 
     /// `/clear`：历史重置为仅含 system 消息（播种语义同 new），并立即落盘。
     pub fn clear(&mut self, ui: &mut dyn Ui) {
-        self.context.reset(self.cfg.system_prompt.as_deref());
+        self.context.reset(self.cfg.prompt.system.as_deref());
         self.save(ui);
     }
 
@@ -260,8 +260,8 @@ impl Session {
         let (start, end, dropped) = (plan.start, plan.end, plan.dropped());
         let prompt = self
             .cfg
-            .compact
             .prompt
+            .compact
             .as_deref()
             .unwrap_or(context::DEFAULT_COMPACT_PROMPT);
 

@@ -37,7 +37,7 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 | `stream_options.include_usage` | 恒为 `true` |
 | thinking 片段 | 当前档位对应的 JSON 对象浅合并到顶层（如 `thinking` / `reasoning_effort`） |
 | `reasoning_content`（assistant 消息内） | `compat.echo_reasoning = true` 且该轮有思考内容时写入 |
-| 压缩请求（`/compact`） | 与普通回合同形：历史前缀的副本 + 末尾一条 `compact.prompt`（`user`），`tools` 照旧，thinking 片段不发送 |
+| 压缩请求（`/compact`） | 当前历史原样 + 末尾一条 `prompt.compact`（`user`），`tools` 照旧，thinking 片段不发送 |
 
 ## 与 OpenAI 标准的差异
 

@@ -43,7 +43,6 @@ impl Protocol {
 pub struct Config {
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
-    pub system_prompt: Option<String>,
     pub max_tool_steps: Option<u32>,
     pub providers: OrderedMap<Provider>,
     pub models: OrderedMap<Model>,
@@ -51,17 +50,20 @@ pub struct Config {
     #[serde(default)]
     pub dns: Vec<String>,
     #[serde(default)]
-    pub compact: CompactConfig,
+    pub prompt: PromptConfig,
 }
 
-/// 上下文压缩（`/compact`）的参数。
+/// 提示词配置：基础 system 与压缩指令。
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CompactConfig {
+pub struct PromptConfig {
+    /// 基础 system prompt；省略则请求不含 system 消息。
+    #[serde(default)]
+    pub system: Option<String>,
     /// 压缩指令：作为压缩请求的最后一条 user 消息。
     /// 省略时用内置文案（`context::DEFAULT_COMPACT_PROMPT`）。
     #[serde(default)]
-    pub prompt: Option<String>,
+    pub compact: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

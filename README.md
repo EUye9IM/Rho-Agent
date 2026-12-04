@@ -115,7 +115,7 @@ The session file lives at `$XDG_STATE_HOME/rho/session.json` (`$HOME/.local/stat
 | `/provider [id]` | Switch provider, or list providers (unavailable ones are annotated with the missing variables). |
 | `/thinking [level]` | Switch thinking level, or list levels for the current model. Omitted from `/help` when the model declares none. |
 | `/compact` | Replace everything after the system message with one checkpoint summary. |
-| `/clear` | Reset history to the configured `system_prompt` (or empty if none). |
+| `/clear` | Reset history to the configured `prompt.system` (or empty if none). |
 | `/help` | Show help. |
 | `/exit` | Quit (Ctrl-D also exits; at the prompt press Ctrl-C twice within two seconds — the first shows a gray hint). |
 
@@ -148,12 +148,12 @@ The built-in config ships DeepSeek (`deepseek/deepseek-flash`, `deepseek/deepsee
 ```toml
 default_provider = "deepseek"
 default_model    = "deepseek/deepseek-v4-pro"   # wins over default_provider on conflict
-system_prompt    = "You are rho, a lightweight local ops assistant."  # omit to send no system message
 max_tool_steps   = 100
 dns              = ["https://223.5.5.5/dns-query"]  # optional: preferred DoH resolver
 
-[compact]
-# prompt = "..."                                 # checkpoint instruction; the built-in one is used when omitted
+[prompt]
+system = "You are rho, a local AI agent."  # omit to send no system message
+# compact = "..."                                # checkpoint instruction; the built-in one is used when omitted
 
 [providers.deepseek]
 protocol = "openai_chat"                        # openai_chat or openai_responses
@@ -186,7 +186,7 @@ Rules worth knowing:
 - `${VAR}` in auth headers is expanded per provider. A missing variable marks that provider unavailable; other providers keep working, unless that provider was explicitly requested.
 - `compat` holds wire-format differences from the OpenAI standard, per provider: `echo_reasoning` sends `reasoning_content` back with history (OpenAI reasoning models return no chain-of-thought and have no such field). Omitting the section means OpenAI-standard behavior; the built-in DeepSeek config enables `echo_reasoning`.
 - Thinking levels are JSON object fragments merged into the top level of the request body. Level names are yours to choose.
-- `/compact` sends the current history unchanged plus `compact.prompt` as the final user message; it does not trim tool results, assistant text or earlier turns. On success the system message stays and everything after it becomes one checkpoint message, so the next turn sends system + checkpoint + the new user question. A failed, empty or cancelled compaction leaves the history untouched. Reusing the exact prefix lets the provider reuse its prompt cache; if the full prefix exceeds the window, the request fails and `/clear` starts over.
+- `/compact` sends the current history unchanged plus `prompt.compact` as the final user message; it does not trim tool results, assistant text or earlier turns. On success the system message stays and everything after it becomes one checkpoint message, so the next turn sends system + checkpoint + the new user question. A failed, empty or cancelled compaction leaves the history untouched. Reusing the exact prefix lets the provider reuse its prompt cache; if the full prefix exceeds the window, the request fails and `/clear` starts over.
 - `dns` lists optional DoH endpoints used first, in order; the system resolver takes over only when every endpoint fails. The endpoint host must be an IP literal (`https://223.5.5.5/dns-query`; IPv6 uses `https://[2400:3200::1]/dns-query`). Answers are cached for their TTL. Android/Termux has no `/etc/resolv.conf`, so musl static builds rely on this entry to resolve names.
 - Validation is strict: unknown fields, dangling references and missing required fields abort startup with exit code 2 and the config path; TOML syntax errors also include a line number.
 

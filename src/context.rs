@@ -6,7 +6,7 @@
 
 use crate::message::Msg;
 
-/// 内置摘要指令：与 `src/config/default.toml` 的 `[compact].prompt` 保持一致
+/// 内置摘要指令：与 `src/config/default.toml` 的 `[prompt].compact` 保持一致
 /// （`tests` 里的 `builtin_prompt_matches_constant` 是这条同步的护栏）。
 pub const DEFAULT_COMPACT_PROMPT: &str = r#"你现在作为这个 AI 编程助手的压缩引擎。将上面的对话浓缩成一个结构化检查点，使另一个模型能够在不丢失关键上下文的情况下继续工作。
 
@@ -199,6 +199,6 @@ mod tests {
     #[test]
     fn builtin_prompt_matches_constant() {
         let cfg = crate::config::load_str(crate::config::BUILTIN_TOML, "<内置>").unwrap();
-        assert_eq!(cfg.compact.prompt.as_deref(), Some(DEFAULT_COMPACT_PROMPT));
+        assert_eq!(cfg.prompt.compact.as_deref(), Some(DEFAULT_COMPACT_PROMPT));
     }
 }
