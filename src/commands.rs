@@ -12,6 +12,7 @@ enum Command {
     Model,
     Provider,
     Thinking,
+    Readonly,
     Compact,
     Clear,
     Exit,
@@ -42,6 +43,12 @@ const COMMANDS: &[CommandSpec] = &[
         name: "/thinking",
         usage: "/thinking [level]",
         description: "切换或列出思考档位",
+    },
+    CommandSpec {
+        command: Command::Readonly,
+        name: "/readonly",
+        usage: "/readonly [on|off]",
+        description: "查看或切换只读模式",
     },
     CommandSpec {
         command: Command::Compact,
@@ -99,6 +106,7 @@ pub fn execute(session: &mut Session, line: &str) -> Result<CommandEffect, Strin
         Command::Model => model(session, &arg),
         Command::Provider => provider(session, &arg),
         Command::Thinking => thinking(session, &arg),
+        Command::Readonly => readonly(session, &arg),
         Command::Compact => {
             if !arg.is_empty() {
                 return Err("用法：/compact".into());
@@ -190,6 +198,33 @@ fn thinking(session: &mut Session, arg: &str) -> Result<CommandEffect, String> {
 
     session.switch_thinking(arg)?;
     Ok(CommandEffect::Continue(format!("思考档位：{arg}")))
+}
+
+fn readonly(session: &mut Session, arg: &str) -> Result<CommandEffect, String> {
+    match arg {
+        "" => {
+            if session.is_read_only() {
+                let name = session.sandbox_name().unwrap_or("系统");
+                Ok(CommandEffect::Continue(format!(
+                    "当前模式：只读\nbash：{name} 只读沙箱（允许网络，/tmp 不可写）\nwrite / edit：不可用"
+                )))
+            } else {
+                Ok(CommandEffect::Continue("当前模式：读写".into()))
+            }
+        }
+        "on" => {
+            session.set_read_only(true)?;
+            let name = session.sandbox_name().unwrap_or("系统");
+            Ok(CommandEffect::Continue(format!(
+                "已进入只读模式：bash 使用 {name} 沙箱（允许网络，/tmp 不可写），write / edit 不可用"
+            )))
+        }
+        "off" => {
+            session.set_read_only(false)?;
+            Ok(CommandEffect::Continue("已退出只读模式".into()))
+        }
+        _ => Err("用法：/readonly [on|off]".into()),
+    }
 }
 
 /// 当前会话的补全快照；切换模型/供应商后由 REPL 重新生成。
@@ -295,6 +330,7 @@ fn complete_line(data: &CompletionData, line: &str, pos: usize) -> Completion {
         "/model" => value_candidates(&data.models, prefix, Some(&data.current_model)),
         "/provider" => value_candidates(&data.providers, prefix, Some(&data.current_provider)),
         "/thinking" => value_candidates(&data.thinking, prefix, data.current_thinking.as_deref()),
+        "/readonly" => value_candidates(&["on".to_string(), "off".to_string()], prefix, None),
         _ => Vec::new(),
     };
     Completion {
@@ -387,6 +423,18 @@ mod tests {
         assert!(commands.contains(&"/help "));
         assert!(!commands.contains(&"/usage "));
         assert!(!commands.contains(&"/thinking "));
+    }
+
+    #[test]
+    fn completes_readonly_arguments() {
+        let c = completion(&["mock/a"], &[], "mock/a", None);
+        let all = c.complete("/readonly ", 10);
+        assert_eq!(all.start, 10);
+        assert_eq!(replacements(&all), vec!["on", "off"]);
+        let on = c.complete("/readonly o", 11);
+        assert_eq!(replacements(&on), vec!["on", "off"]);
+        let off = c.complete("/readonly of", 12);
+        assert_eq!(replacements(&off), vec!["off"]);
     }
 
     #[test]

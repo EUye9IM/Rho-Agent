@@ -77,12 +77,14 @@ qemu-x86_64 -cpu qemu64 ./rho --config <https-config>
 main → config
      → repl → commands → chat → provider → sse
             │             ├→ prompt → message
-            │             ├→ tools (bash/read/write/edit) → term
+            │             ├→ sandbox
+            │             ├→ tools (bash/read/write/edit) → sandbox / term
             │             └→ ui → completion / render
             └→ ui → completion / render
 
 chat 与 provider 共享 message；prompt 持有会话消息，压缩仍由 chat 编排；
-provider 不再依赖 chat；provider 只依赖 tools 的 ToolSpec。
+provider 不再依赖 chat；provider 只依赖 tools 的 ToolSpec；
+sandbox 只提供平台沙箱（Linux bwrap / macOS sandbox-exec），不依赖 chat/tools。
 completion 定义补全协议与 `@` 路径候选；commands 生成命令候选，ui 只适配 rustyline。
 ```
 
@@ -100,6 +102,7 @@ completion 定义补全协议与 `@` 路径候选；commands 生成命令候选�
 - 上下文压缩的纯函数在 `context.rs`（切点、token 粗估、内置摘要指令）；`chat::Session::compact` 负责发请求与改写历史。system 保持不动，system 之后的全部消息换成一条 `Msg::Summary`。压缩请求是当前历史原样副本 + 末尾指令，不裁剪消息，以便共享完整前缀；复用 `build_body` + `StreamLauncher` 并以 `render = false` 收流；失败、空回复、取消都不改动历史。压缩是手动命令，触发点只有用户输入。
 - 工具循环必须保证历史协议合法：所有 `tool_calls` 都要有对应 `Tool` 消息占位。
 - 取消语义、进程组清理的行为以 `docs/architecture.md` 和现有代码为准，不要简化成“杀直接子进程”或“只 drop 连接”。`chat` 只做注册表查找、JSON object 校验、状态控制和历史配对；参数语义与执行归各工具。
+- 只读模式由 `/readonly on|off` 切换，`Session.sandbox: Option<Sandbox>` 是状态；进入时只用 PATH 查找沙箱可执行文件，找不到就不改状态。平台实现用条件编译放在 `sandbox/linux.rs` 与 `sandbox/macos.rs`，两个平台各自持有结构体与命令构造，不用 enum；不允许 CLI flag。只读时 `Tool::read_only_safe` 为 false 的 `write`/`edit` 从声明的 `ToolSpec` 中过滤，并在 `dispatch_tool_call` 中硬拒绝；`bash` 通过沙箱运行，网络可用、`/tmp` 不可写。状态行在轮次后显示 `只读`。
 
 ## 配置语义
 
@@ -116,7 +119,7 @@ completion 定义补全协议与 `@` 路径候选；commands 生成命令候选�
 
 改动行为时补对应层测试：
 
-- 纯单元：`sse.rs`、`config`、`tools` 参数校验/截断/文件边界、`render`、`commands` 命令补全候选、`completion` 路径候选
+- 纯单元：`sse.rs`、`config`、`tools` 参数校验/截断/文件边界/只读过滤、`sandbox` 平台命令构造（可用时跑真实只读写入拒绝）、`render`、`commands` 命令补全候选、`completion` 路径候选
 - 协议映射：`provider::openai`（Chat Completions）与 `provider::openai_responses`（Responses）
 - agent loop + 工具：`ScriptedUi` + `StreamLauncher` / `Session::with_tools` 注册表注入
 - 上下文压缩：`context` 纯函数（切点、估算）单测；`Session::compact` 用 `RecordingLauncher` 断言请求体与历史改写
@@ -139,11 +142,11 @@ completion 定义补全协议与 `@` 路径候选；commands 生成命令候选�
 
 ## 工具与安全
 
-- `bash` 命令直接执行；安全边界是运行 `rho` 的用户权限，不要把它描述成沙箱。
+- 正常模式 `bash` 命令直接执行；安全边界是运行 `rho` 的用户权限，不要把它描述成沙箱。只读模式才通过平台沙箱运行 bash；它只防误写，不限制读取和网络。
 - bash 的 stdout/stderr 合并到同一个 pipe，只保留末尾 50,000 个字符；`[omitted_chars]` 记录丢弃字符数。
 - 超时和取消都走进程组 SIGTERM →（组内进程全部退出即返回，最多 2s）→ SIGKILL；不要只杀直接子进程。
 - `read` / `write` / `edit` 的路径、文本校验和文件上限在工具内部；不要把这些规则漏到 `chat` 或 `render`。
-- 新增工具必须实现 `Tool` 并注册到 `ToolRegistry`；不要在 `chat` 里按工具名分支。
+- 新增工具必须实现 `Tool` 并注册到 `ToolRegistry`；写类工具须覆盖 `read_only_safe` 返回 false，不要在 `chat` 里按工具名分支。
 
 ## 文档规则
 

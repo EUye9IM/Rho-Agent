@@ -33,6 +33,10 @@ impl Tool for WriteTool {
         }
     }
 
+    fn read_only_safe(&self) -> bool {
+        false
+    }
+
     fn summary(&self, args: &Value) -> String {
         args.get("path")
             .and_then(Value::as_str)
@@ -146,6 +150,7 @@ mod tests {
         let ctx = ToolContext {
             cwd,
             cancel: &cancel,
+            sandbox: None,
         };
         WriteTool.invoke(args, &ctx)
     }

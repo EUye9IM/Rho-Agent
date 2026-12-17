@@ -11,6 +11,7 @@ pub use edit::EditTool;
 pub use read::ReadTool;
 pub use write::WriteTool;
 
+use crate::sandbox::Sandbox;
 use crate::term::Cancel;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -81,10 +82,12 @@ impl ToolResult {
     }
 }
 
-/// 工具执行上下文。cwd 是 rho 进程启动目录，用于解析相对路径。
+/// 工具执行上下文。cwd 是 rho 进程启动目录，用于解析相对路径；
+/// `sandbox` 为 Some 时表示只读模式（bash 走沙箱，写工具不可用）。
 pub struct ToolContext<'a> {
     pub cwd: &'a Path,
     pub cancel: &'a Cancel,
+    pub sandbox: Option<&'a Sandbox>,
 }
 
 /// 每个工具自己负责 schema、参数校验、执行和结果格式化。
@@ -92,6 +95,11 @@ pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
 
     fn invoke(&self, args: Value, ctx: &ToolContext<'_>) -> ToolResult;
+
+    /// 只读模式下是否仍然可用（write / edit 返回 false）。
+    fn read_only_safe(&self) -> bool {
+        true
+    }
 
     /// 调用行摘要；默认展示紧凑 JSON，具体工具可覆盖成更易读的字段。
     fn summary(&self, args: &Value) -> String {
@@ -140,6 +148,15 @@ impl ToolRegistry {
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.tools.iter().map(|(_, tool)| tool.spec()).collect()
     }
+
+    /// 按访问模式过滤后的工具声明；只读模式隐藏不安全的工具。
+    pub fn specs_for(&self, read_only: bool) -> Vec<ToolSpec> {
+        self.tools
+            .iter()
+            .filter(|(_, tool)| !read_only || tool.read_only_safe())
+            .map(|(_, tool)| tool.spec())
+            .collect()
+    }
 }
 
 /// 相对路径按 rho 启动目录解析；不做 canonicalize，也不展开 `~`。
@@ -168,6 +185,17 @@ mod tests {
         let registry = ToolRegistry::builtin();
         let names: Vec<String> = registry.specs().into_iter().map(|s| s.name).collect();
         assert_eq!(names, ["bash", "read", "write", "edit"]);
+    }
+
+    #[test]
+    fn read_only_specs_hide_write_tools() {
+        let registry = ToolRegistry::builtin();
+        let names: Vec<String> = registry
+            .specs_for(true)
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect();
+        assert_eq!(names, ["bash", "read"]);
     }
 
     #[test]

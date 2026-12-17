@@ -1,6 +1,7 @@
 //! bash 工具：schema、参数校验、进程组执行、单 pipe 捕获与末尾字符截断。
 
 use super::{truncate_chars, Tool, ToolContext, ToolResult, ToolSpec, ToolStatus};
+use crate::sandbox::Sandbox;
 use crate::term::{self, Cancel, SignalState};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -109,6 +110,7 @@ impl Tool for BashTool {
             timeout,
             cwd.as_deref().unwrap_or(ctx.cwd),
             ctx.cancel,
+            ctx.sandbox,
         );
         let (status_word, tool_status, exit_code) = match run.end {
             BashEnd::Exited(0) => ("completed", ToolStatus::Success, "0".to_string()),
@@ -180,9 +182,15 @@ enum BashEnd {
     QuitRequested,
 }
 
-/// 执行 `bash -c <command>`。标准输出与错误输出指向同一个 pipe；
-/// `body` 是末尾 `MAX_OUTPUT_CHARS` 个字符。
-fn run_bash(command: &str, timeout: Duration, cwd: &Path, cancel: &Cancel) -> BashOutput {
+/// 执行 `bash -c <command>`（只读模式下由平台沙箱包装）。标准输出与错误输出
+/// 指向同一个 pipe；`body` 是末尾 `MAX_OUTPUT_CHARS` 个字符。
+fn run_bash(
+    command: &str,
+    timeout: Duration,
+    cwd: &Path,
+    cancel: &Cancel,
+    sandbox: Option<&Sandbox>,
+) -> BashOutput {
     let (reader, writer) = match make_pipe() {
         Ok(pair) => pair,
         Err(e) => {
@@ -204,10 +212,15 @@ fn run_bash(command: &str, timeout: Duration, cwd: &Path, cancel: &Cancel) -> Ba
         }
     };
 
-    let mut cmd = Command::new("bash");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(cwd)
+    let mut cmd = match sandbox {
+        Some(sandbox) => sandbox.command(command, cwd),
+        None => {
+            let mut cmd = Command::new("bash");
+            cmd.arg("-c").arg(command);
+            cmd
+        }
+    };
+    cmd.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::from(writer))
         .stderr(Stdio::from(writer2));
@@ -566,6 +579,7 @@ mod tests {
             Duration::from_secs(timeout_secs),
             Path::new("."),
             &Cancel::new(),
+            None,
         )
     }
 
@@ -651,6 +665,7 @@ mod tests {
             Duration::from_secs(30),
             Path::new("."),
             &cancel,
+            None,
         );
         assert_eq!(out.end, BashEnd::Cancelled);
         // 进程组收到 SIGTERM 后立即退出：取消应在宽限期内提前返回。
@@ -670,6 +685,7 @@ mod tests {
         let ctx = ToolContext {
             cwd: Path::new("."),
             cancel: &cancel,
+            sandbox: None,
         };
         let extra = BashTool.invoke(json!({"command": "true", "extra": 1}), &ctx);
         assert_eq!(extra.status, ToolStatus::Failure);
@@ -687,6 +703,7 @@ mod tests {
         let ctx = ToolContext {
             cwd: &dir,
             cancel: &cancel,
+            sandbox: None,
         };
         let ok = BashTool.invoke(json!({"command": "test -f marker", "cwd": "."}), &ctx);
         assert_eq!(ok.status, ToolStatus::Success);

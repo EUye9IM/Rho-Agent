@@ -555,6 +555,7 @@ fn run_bash(command: &str, timeout: i64, cancel: &Cancel) -> rho::tools::ToolRes
     let ctx = ToolContext {
         cwd: Path::new("."),
         cancel,
+        sandbox: None,
     };
     BashTool.invoke(json!({"command": command, "timeout": timeout}), &ctx)
 }

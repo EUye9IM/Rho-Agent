@@ -55,6 +55,10 @@ src/
                  安全前缀判定；只返回待写文本
   completion.rs  补全协议与 `@` 路径候选：CompletionProvider trait、Candidate / Completion、PathCompletion；
                  不依赖终端、命令或 Session
+  sandbox/
+    mod.rs      只读模式平台沙箱入口：按 cfg 选择实现，PATH 查找可执行文件
+    linux.rs    Linux bwrap：--ro-bind / /、--dev /dev、--proc /proc，不隔离网络
+    macos.rs    macOS sandbox-exec：deny file-write*，只放行 /dev/null，网络可用
   chat/
     mod.rs       会话状态（PromptContext、选择、适配器、工具注册表；字段不对外暴露，
                  launcher / tools / store 是测试注入边界）、/compact 流程、
@@ -103,7 +107,7 @@ src/
     scripted.rs  测试实现 ScriptedUi（预排输入、收集渲染事件）
 ```
 
-依赖方向为 `repl → commands/chat/ui`；`commands → chat/completion`，`chat → provider → sse/message`，`chat → prompt → message`，`chat → tools → term`，`chat → store → message`，`ui → completion/render → text`，`context → text`。`render` 是 `markdown` 的唯一调用方；`markdown` 只依赖 pulldown-cmark 与自身，不读终端宽度、不写终端。`store` 只依赖 `message`：文件格式就是 `Msg` 的 serde 表示，路径由 `main` 计算并注入 `Session`。`completion` 定义补全协议与 `@` 路径候选，`ui` 只把候选适配到 rustyline；`commands` 持有命令语义与命令候选，`repl` 负责按调用注入当前快照。`Msg`/`AssistantMsg`/`ToolCall` 放在 `message.rs`，chat 与 provider 都只依赖这个共享模型，provider 不再反向依赖 chat。`config` 被各层读取，处于依赖关系底层。`render` 提供有状态渲染器（`Renderer`）与 `RenderEvent`：`chat` 只产生 `RenderEvent`，`ui` 持有 `Renderer` 把事件序列化为待写文本，按标准输出/标准错误分流写入终端。提示符前的 `RenderEvent::Status` 同时承担“确保行首”的职责，因此不再单独发折行事件。
+依赖方向为 `repl → commands/chat/ui`；`commands → chat/completion`，`chat → provider → sse/message`，`chat → prompt → message`，`chat → sandbox`，`chat → tools → sandbox/term`，`chat → store → message`，`ui → completion/render → text`，`context → text`。`render` 是 `markdown` 的唯一调用方；`markdown` 只依赖 pulldown-cmark 与自身，不读终端宽度、不写终端。`store` 只依赖 `message`：文件格式就是 `Msg` 的 serde 表示，路径由 `main` 计算并注入 `Session`。`completion` 定义补全协议与 `@` 路径候选，`ui` 只把候选适配到 rustyline；`commands` 持有命令语义与命令候选，`repl` 负责按调用注入当前快照。`Msg`/`AssistantMsg`/`ToolCall` 放在 `message.rs`，chat 与 provider 都只依赖这个共享模型，provider 不再反向依赖 chat。`config` 被各层读取，处于依赖关系底层。`render` 提供有状态渲染器（`Renderer`）与 `RenderEvent`：`chat` 只产生 `RenderEvent`，`ui` 持有 `Renderer` 把事件序列化为待写文本，按标准输出/标准错误分流写入终端。提示符前的 `RenderEvent::Status` 同时承担“确保行首”的职责，因此不再单独发折行事件。
 
 ## 三、关键数据类型
 
@@ -250,6 +254,7 @@ loop {
 关键点：
 - **历史始终配对完整**：Assistant 的全部 tool_calls 一经提交，每个调用必有对应 Tool 消息——真实结果、参数/执行错误文本、或“取消/超限/终端失败”占位结果。任何单调用失败，后续调用仍逐个判定；取消/退出在任何粒度发生，剩余调用必补占位后收尾。
 - **统一工具层**：`chat` 不再识别 `bash`、不再解析 `command`，也不直接持有 bash 专属配置；工具名、schema、参数结构、语义校验和执行归各自工具。`read` 成功时返回 `display = None`；`write` / `edit` 成功时给出一行摘要，失败时展示错误。
+- **只读模式**：`/readonly on|off` 修改 `Session.sandbox`；进入时只按 PATH 查找平台沙箱程序（Linux `bwrap` / macOS `sandbox-exec`），找不到就报错且不改状态。只读时 `ToolRegistry::specs_for(true)` 过滤 `read_only_safe()` 为 false 的 `write`、`edit`，`dispatch_tool_call` 也直接拒绝这些调用；`bash` 通过 `sandbox::Sandbox::command` 包装，允许网络、`/tmp` 不可写。平台实现用条件编译（各自的结构体与命令构造，不用 enum）。状态行在轮次后显示 `只读`；模式不写入会话文件，重启回到读写模式。
 - **提交资格（worker 侧）**：`finish_reason` 为 `stop`/`tool_calls`/空才发 `Final`；`length`/`content_filter` 等截断原因在 worker 内直接发 `Error`，被截断的 tool_calls 丢弃。主线程收到 `Final` 才提交，收到 `Error`（含通道断开）就按错误收尾。
 - **取消在两个粒度检查**：接收循环逐事件检查（含持续有事件时）；工具序列逐个调用前检查。任一处发现取消即按占位规则收尾。终端 I/O 失败（fatal）同样在流收尾与逐个调用前检查：流收尾后发现则不提交 Assistant 直接上抛；批次中途发现则剩余调用补“终端输出失败”占位后上抛；两者均映射 exit 1。
 - **限额逐个前置检查**：每个调用执行前先检查限额；所有模型发起的调用都计数（含参数解析失败/未知工具/工具内部错误），防止错误调用无限循环。
@@ -295,7 +300,7 @@ exit 0：/exit、空闲态 Ctrl-C 双按、Ctrl-D（均正常退出）
 | 层 | 方式 |
 |---|---|
 | `sse.rs` / `config` / `tools` 参数校验与截断 / `expand` | 纯单元测试，录制夹具 |
-| `render` 格式（含状态栏字段省略规则、用量压缩单位）/ `ui::prompt_rows`（回收时上移的行数）/ `ui::should_erase_hint` / `repl::within_window`（双按窗口） | 纯单元测试，无 TTY |
+| `render` 格式（含状态栏字段省略规则、用量压缩单位）/ `sandbox` 平台命令构造（PATH 查找可用时跑真实只读拒绝写入）/ `ui::prompt_rows`（回收时上移的行数）/ `ui::should_erase_hint` / `repl::within_window`（双按窗口） | 纯单元测试，无 TTY |
 | `commands` 命令补全候选与命令文案、`completion` 路径候选 / `ui::helper` 的 Pair 适配 | 纯单元测试，无 TTY；`tests/repl_flow.rs` 覆盖模型切换后的候选刷新 |
 | `provider::openai` / `provider::openai_responses` 解析 | 单元测试：构造 JSON chunk/事件 → `ChunkOutcome` / `TurnAcc` |
 | `provider::dns` 报文与回退 | 单元 + 本地 mock：假 DoH 服务（std TcpListener 手写 HTTP），覆盖 A/AAAA、压缩指针、NXDOMAIN、端点失败转移、TTL 缓存；报文编解码与 `config::parse_dns_endpoint` 为纯单元测试 |

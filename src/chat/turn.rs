@@ -49,6 +49,7 @@ impl Session {
     pub fn status_line(&self) -> StatusLine {
         StatusLine {
             turn: self.turns(),
+            read_only: self.sandbox.is_some(),
             model: self.selection.model_id.clone(),
             thinking: self.selection.thinking.clone(),
             usage: self.last_usage,

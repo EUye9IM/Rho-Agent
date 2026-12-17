@@ -19,6 +19,7 @@ Implementation: [docs/architecture.md](docs/architecture.md).
 - **Markdown in the terminal** — assistant text and reasoning both render inline bold, italic, strikethrough, inline code and links as ANSI, plus headings, lists, blockquotes, fenced code blocks and rules. Tables are buffered until the block ends and then rendered with aligned columns (CJK-aware widths, left/center/right from the delimiter row); images and HTML pass through as plain text. Output stays append-only: only the part of a line whose markers are closed is written, so nothing is ever redrawn. Command output and session notices are written verbatim.
 - **Streaming with visible reasoning** — text streams as it arrives; the prompt and input are colored; tool calls have their own color, with successful results green, failures red, and interruptions yellow; `reasoning_content` is rendered dimmed and is sent back with history only when the provider sets `compat.echo_reasoning = true` (the built-in DeepSeek config enables it, because DeepSeek asks for reasoning content to be returned alongside tool-enabled requests).
 - **Built-in tools** — `bash` runs in the foreground as `bash -c <command>` with a fresh shell, a per-call timeout, and process-group cleanup. `read` returns line-numbered text; `write` creates new files and parent directories; `edit` applies exact, sequential replacements and preserves the file's CRLF/LF style.
+- **Read-only mode** — `/readonly on` hides `write` and `edit` from the model and runs `bash` inside the platform sandbox (`bwrap` on Linux, `sandbox-exec` on macOS): the host filesystem and `/tmp` are not writable, network access stays available. `/readonly off` restores read-write tools; `/readonly` reports the current mode. Switching only checks that the sandbox binary is in `PATH`; if it is missing, the command fails and the mode stays unchanged.
 - **Predictable Ctrl-C** — first Ctrl-C cancels the current stream/tool and returns you to the prompt (cancellation takes effect between chunks; if the connection stalls, the background reader ends once the next data arrives or the idle timeout hits), second one exits; at the idle prompt two empty-line Ctrl-C within two seconds exit (the first shows a gray hint). The conversation history is always left in a protocol-valid state.
 - **Tab completion** — slash command names and the arguments of `/model`, `/provider` and `/thinking` complete from the current session state, and tokens starting with `@` complete filesystem paths relative to the startup directory (the `@` stays in the submitted text); command candidates refresh after a provider or model switch.
 - **Manual context compaction** — `/compact` asks the model for a structured checkpoint of the conversation and replaces everything after the system message with it; the request reuses the current history unchanged so its prefix can hit the prompt cache, and the instruction is configurable.
@@ -114,6 +115,7 @@ The session file lives at `$XDG_STATE_HOME/rho/session.json` (`$HOME/.local/stat
 | `/model [id]` | Switch model, or list models of the current provider with the active one marked. |
 | `/provider [id]` | Switch provider, or list providers (unavailable ones are annotated with the missing variables). |
 | `/thinking [level]` | Switch thinking level, or list levels for the current model. Omitted from `/help` when the model declares none. |
+| `/readonly [on\|off]` | Show or switch read-only mode. `on` hides `write`/`edit` and wraps `bash` in the platform sandbox; `off` restores write tools. |
 | `/compact` | Replace everything after the system message with one checkpoint summary. |
 | `/clear` | Reset history to the configured `prompt.system` (or empty if none). |
 | `/help` | Show help. |
@@ -134,6 +136,7 @@ Every fresh prompt is preceded by one dim line:
 | Field | Meaning |
 |---|---|
 | `#3` | User inputs still present in history. Before the first turn it is `#0`; `/clear` and compaction reset it. |
+| `只读` | Shown while read-only mode is active. |
 | model id | The active model; a `/model` switch shows up at the next prompt. |
 | thinking level | The active level; omitted when the model declares no levels. |
 | `53%` | Prompt-cache hit rate: cached input tokens over input tokens. Omitted when the provider reports no cache statistics (for example a gateway that does not send `usage`). |
@@ -199,7 +202,9 @@ Rules worth knowing:
 - **`write`** creates a new file and any missing parent directories. It refuses to overwrite an existing file, directory or symlink, rejects NUL bytes, and writes the content as-is (no added newline, no line-ending conversion).
 - **`edit`** applies exact string replacements from an `edits` array in order. By default `old_text` must occur exactly once; `replace_all: true` replaces every match. Files are capped at 10 MiB and must be valid UTF-8 without NUL. The tool normalizes CRLF to LF for matching and writes back the detected dominant line-ending style. Each successful edit is written immediately; if a later edit fails, earlier edits stay on disk. A failed match reports the closest line and snippet when it is similar enough.
 
-Every valid tool call the model emits is executed. The host's user permissions are the only security boundary: `bash` inherits the full environment, and the file tools can read or modify anything that user can. Run `rho` as a user you are willing to have execute commands, and use it only on hosts you trust it to read.
+In normal mode every valid tool call the model emits is executed. The host's user permissions are the only security boundary: `bash` inherits the full environment, and the file tools can read or modify anything that user can. Run `rho` as a user you are willing to have execute commands, and use it only on hosts you trust it to read.
+
+Read-only mode is a guard against accidental writes, not a confidentiality boundary: `read` and the sandboxed `bash` can still read anything the user can read (including keys), and network access remains enabled. `write` and `edit` are removed from the advertised tool list and rejected if called anyway. `bash` runs through `bwrap` on Linux (`--ro-bind / /`, no tmpfs for `/tmp`) or `sandbox-exec` on macOS (`(deny file-write*)` with `/dev/null` allowed). Switching checks only that the binary is in `PATH`, not that the sandbox can start; a failing sandbox surfaces as a tool error. The mode is not persisted across restarts.
 
 Other limits: at most `max_tool_steps` model-initiated tool calls per turn (default 100, counting invalid calls too). Output caps come from the provider default. HTTP errors are reported directly. History is sent as-is; when a conversation exceeds the model window, the upstream request fails and you need `/clear`.
 

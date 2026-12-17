@@ -16,6 +16,7 @@ use crate::context;
 use crate::prompt::PromptContext;
 use crate::provider::{self, ProviderAdapter, StreamEvent};
 use crate::render::{self, RenderEvent};
+use crate::sandbox::Sandbox;
 use crate::store;
 use crate::term::Cancel;
 use crate::tools::{truncate_chars, ToolRegistry};
@@ -85,6 +86,8 @@ pub struct Session {
     context: PromptContext,
     /// 最近一次回合最后一次成功请求的用量；提示符前的状态行使用。
     last_usage: Option<TokenUsage>,
+    /// 只读沙箱；None 表示读写模式。
+    sandbox: Option<Sandbox>,
     /// 会话文件路径；None 表示纯内存会话（测试与未启用持久化时）。
     store: Option<PathBuf>,
     /// 写盘失败已提示过：同一进程内只提示一次。
@@ -125,6 +128,7 @@ impl Session {
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             context,
             last_usage: None,
+            sandbox: None,
             store: None,
             save_failed: false,
         }
@@ -143,6 +147,31 @@ impl Session {
     /// 当前选择：供应商、模型与思考档位（命令层与补全快照读取）。
     pub fn selection(&self) -> &Selection {
         &self.selection
+    }
+
+    /// 当前是否处于只读模式。
+    pub fn is_read_only(&self) -> bool {
+        self.sandbox.is_some()
+    }
+
+    /// 当前只读沙箱的名称；读写模式返回 None。
+    pub fn sandbox_name(&self) -> Option<&'static str> {
+        self.sandbox.as_ref().map(Sandbox::name)
+    }
+
+    /// 切换只读模式。进入时仅按 PATH 查找沙箱程序；找不到就不改变状态。
+    pub fn set_read_only(&mut self, on: bool) -> Result<(), String> {
+        if on {
+            let sandbox = Sandbox::locate()?;
+            self.sandbox = Some(sandbox);
+        } else {
+            self.sandbox = None;
+        }
+        Ok(())
+    }
+
+    fn tool_specs(&self) -> Vec<crate::tools::ToolSpec> {
+        self.tools.specs_for(self.sandbox.is_some())
     }
 
     /// 测试注入边界：替换流式请求启动器（生产为每轮起 worker 线程的 `WorkerLauncher`）。
@@ -279,7 +308,7 @@ impl Session {
             &self.selection.model,
             &self.selection.model_id,
             None,
-            &self.tools.specs(),
+            &self.tool_specs(),
         );
 
         match self.drive_stream(ui, cancel, body, false, COMPACT_CANCELLED_MSG) {
@@ -322,7 +351,7 @@ impl Session {
             .thinking
             .as_ref()
             .and_then(|level| self.selection.model.thinking.get(level));
-        let tools = self.tools.specs();
+        let tools = self.tool_specs();
         self.adapter.build_body(
             self.context.messages(),
             &self.selection.model,

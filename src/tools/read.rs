@@ -228,6 +228,7 @@ mod tests {
         let ctx = ToolContext {
             cwd: path.parent().unwrap(),
             cancel: &cancel,
+            sandbox: None,
         };
         ReadTool.invoke(args, &ctx)
     }

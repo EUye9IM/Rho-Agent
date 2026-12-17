@@ -59,6 +59,7 @@ impl Session {
                 let ctx = ToolContext {
                     cwd: &self.cwd,
                     cancel,
+                    sandbox: self.sandbox.as_ref(),
                 };
                 dispatch_tool_call(ui, &self.tools, &ctx, &tool_calls[i])
             };
@@ -229,6 +230,9 @@ fn dispatch_tool_call(
     let Some(tool) = tool else {
         return ToolResult::failure(format!("未知工具：{}", call.name));
     };
+    if ctx.sandbox.is_some() && !tool.read_only_safe() {
+        return ToolResult::failure(format!("只读模式：{} 不可用", call.name));
+    }
     tool.invoke(args, ctx)
 }
 

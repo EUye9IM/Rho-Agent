@@ -93,6 +93,8 @@ pub fn tool_result_block(content: &str, status: ToolStatus) -> String {
 pub struct StatusLine {
     /// 当前历史中的用户输入条数（`/clear` 与压缩后归零）
     pub turn: u32,
+    /// 只读模式
+    pub read_only: bool,
     pub model: String,
     /// 当前思考档位；模型未声明档位表时为 None
     pub thinking: Option<String>,
@@ -102,10 +104,14 @@ pub struct StatusLine {
 }
 
 /// 状态栏单行文本（不含 ANSI）：`── #3 · model · high · 53% · 12.4k/1M (1.2%)`。
-/// 每段只在有数据时出现：无思考档位省思考段，命中率缺失或输入为 0 时省命中率段，
-/// 无 usage 时用量段显示 `—`。
+/// 只读模式在轮次后显示 `只读`；每段只在有数据时出现：无思考档位省思考段，
+/// 命中率缺失或输入为 0 时省命中率段，无 usage 时用量段显示 `—`。
 pub fn status_line(s: &StatusLine) -> String {
-    let mut parts = vec![format!("#{}", s.turn), s.model.clone()];
+    let mut parts = vec![format!("#{}", s.turn)];
+    if s.read_only {
+        parts.push("只读".to_string());
+    }
+    parts.push(s.model.clone());
     if let Some(level) = &s.thinking {
         parts.push(level.clone());
     }
@@ -455,6 +461,7 @@ mod tests {
     fn status(usage: Option<TokenUsage>) -> StatusLine {
         StatusLine {
             turn: 3,
+            read_only: false,
             model: "mock/m".into(),
             thinking: Some("high".into()),
             usage,
@@ -476,6 +483,7 @@ mod tests {
         assert_eq!(
             status_line(&StatusLine {
                 turn: 3,
+                read_only: false,
                 model: "deepseek/deepseek-flash".into(),
                 thinking: Some("high".into()),
                 usage: Some(usage(120, 30, 12_400, Some(64))),
@@ -486,10 +494,26 @@ mod tests {
     }
 
     #[test]
+    fn status_line_marks_read_only() {
+        assert_eq!(
+            status_line(&StatusLine {
+                turn: 0,
+                read_only: true,
+                model: "mock/m".into(),
+                thinking: Some("high".into()),
+                usage: None,
+                context_window: 1_000,
+            }),
+            "── #0 · 只读 · mock/m · high · 上下文 —"
+        );
+    }
+
+    #[test]
     fn status_line_omits_thinking_and_cache_when_absent() {
         assert_eq!(
             status_line(&StatusLine {
                 turn: 1,
+                read_only: false,
                 model: "mock/m".into(),
                 thinking: None,
                 usage: Some(usage(100, 0, 100, None)),
@@ -565,6 +589,7 @@ mod tests {
     fn status_line_without_usage_marks_context_unknown() {
         let text = status_line(&StatusLine {
             turn: 2,
+            read_only: false,
             model: "mock/m".into(),
             thinking: None,
             usage: None,

@@ -135,6 +135,87 @@ fn prompt_status_reflects_model_and_thinking_switch() {
 }
 
 #[test]
+fn readonly_command_reports_mode_and_validates_arguments() {
+    let mut ui = ScriptedUi::new(vec![
+        ReadOutcome::Line("/readonly".into()),
+        ReadOutcome::Line("/readonly maybe".into()),
+        ReadOutcome::Line("/readonly off".into()),
+        ReadOutcome::Line("/exit".into()),
+    ]);
+    let cancel = Cancel::new();
+    repl::run(&mut ui, session(), &cancel).unwrap();
+
+    assert!(ui
+        .rendered
+        .iter()
+        .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("当前模式：读写"))));
+    assert!(ui
+        .rendered
+        .iter()
+        .any(|e| matches!(e, RenderEvent::Error(t) if t.contains("用法：/readonly [on|off]"))));
+    assert!(ui
+        .rendered
+        .iter()
+        .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("已退出只读模式"))));
+    assert!(ui
+        .rendered
+        .iter()
+        .filter_map(|e| match e {
+            RenderEvent::Status(status) => Some(status),
+            _ => None,
+        })
+        .all(|status| !status.read_only));
+}
+
+#[test]
+fn readonly_switch_tracks_sandbox_availability() {
+    let sandbox_ok = rho::sandbox::Sandbox::locate().is_ok();
+    let mut ui = ScriptedUi::new(vec![
+        ReadOutcome::Line("/readonly on".into()),
+        ReadOutcome::Line("/readonly".into()),
+        ReadOutcome::Line("/exit".into()),
+    ]);
+    let cancel = Cancel::new();
+    repl::run(&mut ui, session(), &cancel).unwrap();
+
+    let statuses: Vec<_> = ui
+        .rendered
+        .iter()
+        .filter_map(|e| match e {
+            RenderEvent::Status(status) => Some(status),
+            _ => None,
+        })
+        .collect();
+    if sandbox_ok {
+        assert!(ui
+            .rendered
+            .iter()
+            .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("已进入只读模式"))));
+        assert!(ui
+            .rendered
+            .iter()
+            .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("当前模式：只读"))));
+        assert!(ui
+            .rendered
+            .iter()
+            .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("write / edit：不可用"))));
+        assert!(!statuses[0].read_only);
+        assert!(statuses[1].read_only);
+        assert!(statuses[2].read_only);
+    } else {
+        assert!(ui
+            .rendered
+            .iter()
+            .any(|e| matches!(e, RenderEvent::Error(t) if t.contains("未找到"))));
+        assert!(ui
+            .rendered
+            .iter()
+            .any(|e| matches!(e, RenderEvent::Notice(t) if t.contains("当前模式：读写"))));
+        assert!(statuses.iter().all(|status| !status.read_only));
+    }
+}
+
+#[test]
 fn compact_without_enough_history_reports_error() {
     let mut ui = ScriptedUi::new(vec![
         ReadOutcome::Line("/compact".into()),
@@ -199,6 +280,7 @@ fn help_and_model_list_follow_current_provider() {
     // 用量只在提示符前的状态行展示，不是命令。
     assert!(!text.contains("/usage"));
     assert!(text.contains("/compact"));
+    assert!(text.contains("/readonly"));
     // /model 只列当前 provider 的模型。
     assert!(text.contains("mock/m"));
     assert!(text.contains("mock/n"));

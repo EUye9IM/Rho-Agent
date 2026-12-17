@@ -926,6 +926,44 @@ fn compact_with_empty_reply_keeps_history() {
         .any(|e| matches!(e, rho::render::RenderEvent::Error(t) if t.contains("返回空内容"))));
 }
 
+#[test]
+fn read_only_hides_write_tools_and_rejects_manual_calls() {
+    let Ok(_) = rho::sandbox::Sandbox::locate() else {
+        return;
+    };
+    let launcher = RecordingLauncher::new(vec![
+        vec![StreamEvent::Final(Box::new(assistant_with_calls(vec![
+            call("c1", "write", r#"{"path":"x.txt","content":"y"}"#),
+        ])))],
+        vec![text_final("done")],
+    ]);
+    let mut session = session();
+    session = session.with_launcher(Arc::new(launcher.clone()));
+    session.set_read_only(true).unwrap();
+    let cancel = Cancel::new();
+    let mut ui = ScriptedUi::new(vec![]);
+
+    assert!(session.status_line().read_only);
+    let end = session.turn(&mut ui, &cancel, "go").unwrap();
+    assert!(matches!(end, TurnEnd::Done), "end was {end:?}");
+
+    let bodies = launcher.bodies();
+    assert_eq!(bodies.len(), 2);
+    let names: Vec<&str> = bodies[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["bash", "read"]);
+    let history = session.history();
+    assert_eq!(history.len(), 4);
+    assert!(tool_result_content(history, 2).contains("只读模式：write 不可用"));
+
+    session.set_read_only(false).unwrap();
+    assert!(!session.status_line().read_only);
+}
+
 // ---------------------------------------------------------------------------
 // 会话持久化：写入点、恢复后继续对话、/clear 快照
 // ---------------------------------------------------------------------------
