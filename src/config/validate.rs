@@ -1,8 +1,6 @@
 //! 配置严格校验：悬空引用、前缀对应、必填字段；一次收集并报告全部错误。
 
-use super::{
-    find_model, find_provider, model_provider_prefix, parse_dns_endpoint, Config, Protocol,
-};
+use super::{find_model, find_provider, parse_dns_endpoint, Config, Protocol};
 
 /// 单条校验错误。语义错误只到字段路径级；TOML 语法错误才带行号。
 #[derive(Debug)]
@@ -20,9 +18,9 @@ fn err(path: impl Into<String>, message: impl Into<String>) -> ValidationError {
 
 /// 收集全部校验错误（不首个即停）：
 /// - 未知字段、悬空引用、缺失必填字段一律硬报错
-/// - 模型 id 全局唯一、必带 provider 前缀、前缀须对应已声明 provider
+/// - 模型按供应商分表声明，模型名非空；default_model 须对应已声明的 `<provider>/<model>`
 /// - thinking 档位名在同一模型内唯一
-/// - providers/models 的 protocol 值须属已知协议族
+/// - providers 的 protocol 值须属已知协议族
 pub fn validate(cfg: &Config) -> Result<(), Vec<ValidationError>> {
     let mut errs = Vec::new();
 
@@ -77,44 +75,37 @@ pub fn validate(cfg: &Config) -> Result<(), Vec<ValidationError>> {
                 ));
             }
         }
-    }
-
-    for (id, model) in &cfg.models {
-        let path = format!("models.{id}");
-        match model_provider_prefix(id) {
-            None => errs.push(err(
-                &path,
-                "模型 id 必须带 provider 前缀，形如 `provider/model`",
-            )),
-            Some(prefix) => {
-                if find_provider(cfg, prefix).is_none() {
+        for (model_name, model) in &provider.models {
+            let path = format!("{path}.models.{model_name}");
+            if model_name.trim().is_empty() {
+                errs.push(err(&path, "模型名不能为空"));
+            }
+            if let Some(id) = &model.id {
+                if id.trim().is_empty() {
+                    errs.push(err(format!("{path}.id"), "必填字段不能为空"));
+                }
+            }
+            if model.context_window == 0 {
+                errs.push(err(format!("{path}.context_window"), "必须大于 0"));
+            }
+            if let Some(default) = &model.thinking_default {
+                if !model.thinking.contains_key(default) {
                     errs.push(err(
-                        &path,
-                        format!("模型 id 的前缀 `{prefix}` 没有对应已声明的供应商"),
+                        format!("{path}.thinking_default"),
+                        format!("档位 `{default}` 未在 thinking 表中声明"),
                     ));
                 }
             }
-        }
-        if model.context_window == 0 {
-            errs.push(err(format!("{path}.context_window"), "必须大于 0"));
-        }
-        if let Some(default) = &model.thinking_default {
-            if !model.thinking.contains_key(default) {
-                errs.push(err(
-                    format!("{path}.thinking_default"),
-                    format!("档位 `{default}` 未在 thinking 表中声明"),
-                ));
-            }
-        }
-        for (level, fragment) in &model.thinking {
-            if level.trim().is_empty() {
-                errs.push(err(format!("{path}.thinking"), "档位名不能为空"));
-            }
-            if !fragment.is_object() {
-                errs.push(err(
-                    format!("{path}.thinking.{level}"),
-                    "思考档位必须是 JSON 对象（请求时顶层合并）",
-                ));
+            for (level, fragment) in &model.thinking {
+                if level.trim().is_empty() {
+                    errs.push(err(format!("{path}.thinking"), "档位名不能为空"));
+                }
+                if !fragment.is_object() {
+                    errs.push(err(
+                        format!("{path}.thinking.{level}"),
+                        "思考档位必须是 JSON 对象（请求时顶层合并）",
+                    ));
+                }
             }
         }
     }

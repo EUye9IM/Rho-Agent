@@ -161,33 +161,29 @@ system = "You are rho, a local AI agent."  # omit to send no configured system m
 [providers.deepseek]
 protocol = "openai_chat"                        # openai_chat or openai_responses
 base_url = "https://api.deepseek.com"
+auth.headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
+# Wire-format differences from the OpenAI standard; omitted means OpenAI-standard behavior.
+compat.echo_reasoning = true                    # echo reasoning_content back with tool-enabled requests
 
-[providers.deepseek.auth]
-headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
-
-[providers.deepseek.compat]
-# Non-standard behavior of this provider. Everything here defaults to the OpenAI
-# standard; the built-in config turns on what DeepSeek needs.
-echo_reasoning    = true                         # echo reasoning_content back with tool-enabled requests
-
-[models."deepseek/deepseek-v4-pro"]
-context_window   = 1000000
-thinking_default = "high"
-# api_model = "..."  # optional provider-side name override
-
-[models."deepseek/deepseek-v4-pro".thinking]
-off  = { thinking = { type = "disabled" } }
-low  = { thinking = { type = "enabled" }, reasoning_effort = "low" }
-high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
-max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+models."deepseek-v4-pro" = {
+    context_window = 1000000,
+    thinking_default = "high",
+    # id = "..."                                # optional upstream model field override; defaults to the model name
+    thinking = {
+        off  = { thinking = { type = "disabled" } },
+        low  = { thinking = { type = "enabled" }, reasoning_effort = "low" },
+        high = { thinking = { type = "enabled" }, reasoning_effort = "high" },
+        max  = { thinking = { type = "enabled" }, reasoning_effort = "max" },
+    },
+}
 ```
 
 Rules worth knowing:
 
-- Model ids are global and must carry a provider prefix (`deepseek/deepseek-v4-pro`); the prefix must match a declared provider. The upstream `model` field defaults to the part after the first `/`.
+- Models are declared under the provider's `models` table, keyed by model name; the public model id is `<provider id>/<model name>` (e.g. `deepseek/deepseek-v4-pro`) and is what `default_model`, `--model` and `/model` use. The upstream `model` field defaults to the model name and can be overridden with `id` on the model entry.
 - `protocol` accepts `openai_chat` (Chat Completions, `/chat/completions`) or `openai_responses` (Responses, `/responses`). The Responses adapter maps history to `input` items.
 - `${VAR}` in auth headers is expanded per provider. A missing variable marks that provider unavailable; other providers keep working, unless that provider was explicitly requested.
-- `compat` holds wire-format differences from the OpenAI standard, per provider: `echo_reasoning` sends `reasoning_content` back with history (OpenAI reasoning models return no chain-of-thought and have no such field). Omitting the section means OpenAI-standard behavior; the built-in DeepSeek config enables `echo_reasoning`.
+- `compat` holds wire-format differences from the OpenAI standard, per provider: `echo_reasoning` sends `reasoning_content` back with history (OpenAI reasoning models return no chain-of-thought and have no such field). Omitting it means OpenAI-standard behavior; the built-in DeepSeek config enables `echo_reasoning`.
 - Thinking levels are JSON object fragments merged into the top level of the request body. Level names are yours to choose.
 - `/compact` sends the current history unchanged plus `prompt.compact` as the final user message; it does not trim tool results, assistant text or earlier turns. On success the leading contiguous system block stays and everything after it becomes one checkpoint message; system messages appended mid-conversation are compacted with the rest. The next turn sends the leading system block + checkpoint + the new user question. A failed, empty or cancelled compaction leaves the history untouched. Reusing the exact prefix lets the provider reuse its prompt cache; if the full prefix exceeds the window, the request fails and `/clear` starts over.
 - `dns` lists optional DoH endpoints used first, in order; the system resolver takes over only when every endpoint fails. The endpoint host must be an IP literal (`https://223.5.5.5/dns-query`; IPv6 uses `https://[2400:3200::1]/dns-query`). Answers are cached for their TTL. Android/Termux has no `/etc/resolv.conf`, so musl static builds rely on this entry to resolve names.

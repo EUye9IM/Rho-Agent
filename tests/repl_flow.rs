@@ -43,9 +43,7 @@ fn session() -> Session {
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
-
-[models."mock/m"]
-context_window = 1000
+models."m" = { context_window = 1000 }
 "#,
     )
 }
@@ -54,29 +52,27 @@ const TWO_PROVIDERS: &str = r#"
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
+models."m" = {
+    context_window = 1000,
+    thinking_default = "high",
+    thinking = {
+        low = { thinking = { type = "enabled" } },
+        high = { thinking = { type = "enabled" } },
+    },
+}
+models."n" = {
+    context_window = 1000,
+    thinking_default = "high",
+    thinking = {
+        low = { thinking = { type = "enabled" } },
+        high = { thinking = { type = "enabled" } },
+    },
+}
 
 [providers.other]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:2"
-
-[models."mock/m"]
-context_window = 1000
-thinking_default = "high"
-
-[models."mock/m".thinking]
-low = { thinking = { type = "enabled" } }
-high = { thinking = { type = "enabled" } }
-
-[models."mock/n"]
-context_window = 1000
-thinking_default = "high"
-
-[models."mock/n".thinking]
-low = { thinking = { type = "enabled" } }
-high = { thinking = { type = "enabled" } }
-
-[models."other/m2"]
-context_window = 1000
+models."m2" = { context_window = 1000 }
 "#;
 
 #[test]
@@ -245,18 +241,13 @@ fn model_switch_across_provider_is_rejected_before_key_check() {
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
+models."m" = { context_window = 1000 }
 
 [providers.other]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:2"
-[providers.other.auth]
-headers = { Authorization = "Bearer ${RHO_MISSING_KEY_FOR_TEST}" }
-
-[models."mock/m"]
-context_window = 1000
-
-[models."other/m2"]
-context_window = 1000
+auth.headers = { Authorization = "Bearer ${RHO_MISSING_KEY_FOR_TEST}" }
+models."m2" = { context_window = 1000 }
 "#,
     );
     let err = s.switch_model("other/m2").unwrap_err();
@@ -274,9 +265,7 @@ base_url = "http://127.0.0.1:1"
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:2"
-
-[models."mock/m"]
-context_window = 1000
+models."m" = { context_window = 1000 }
 "#,
     );
     assert_eq!(s.selection().provider_id, "mock");
@@ -294,16 +283,12 @@ default_model = "mock/m"
 [providers.a]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
+models."m1" = { context_window = 1000 }
 
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:2"
-
-[models."a/m1"]
-context_window = 1000
-
-[models."mock/m"]
-context_window = 1000
+models."m" = { context_window = 1000 }
 "#,
     );
     assert_eq!(s.selection().model_id, "mock/m");
@@ -324,15 +309,12 @@ fn unavailable_provider_is_marked_in_listing() {
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
+models."m" = { context_window = 1000 }
 
 [providers.other]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:2"
-[providers.other.auth]
-headers = { Authorization = "Bearer ${RHO_MISSING_KEY_FOR_TEST}" }
-
-[models."mock/m"]
-context_window = 1000
+auth.headers = { Authorization = "Bearer ${RHO_MISSING_KEY_FOR_TEST}" }
 "#,
         ),
         &cancel,
@@ -459,21 +441,21 @@ fn completion_follows_model_switch() {
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
-
-[models."mock/a"]
-context_window = 1000
-thinking_default = "low"
-
-[models."mock/a".thinking]
-low = { thinking = { type = "enabled" } }
-high = { thinking = { type = "enabled" } }
-
-[models."mock/b"]
-context_window = 1000
-thinking_default = "medium"
-
-[models."mock/b".thinking]
-medium = { thinking = { type = "enabled" } }
+models."a" = {
+    context_window = 1000,
+    thinking_default = "low",
+    thinking = {
+        low = { thinking = { type = "enabled" } },
+        high = { thinking = { type = "enabled" } },
+    },
+}
+models."b" = {
+    context_window = 1000,
+    thinking_default = "medium",
+    thinking = {
+        medium = { thinking = { type = "enabled" } },
+    },
+}
 "#,
     );
 

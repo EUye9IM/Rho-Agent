@@ -58,61 +58,58 @@ compact = """
 [providers.deepseek]
 protocol = "openai_chat"
 base_url = "https://api.deepseek.com"
-
-[providers.deepseek.auth]
-headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
-
-[providers.deepseek.compat]
+auth.headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
 # 非标准行为：DeepSeek 带 tools 的请求要回传 reasoning_content。
 # 换到 OpenAI 时删除这一项或改回 false。
-echo_reasoning = true
+compat.echo_reasoning = true
 
-[models."deepseek/deepseek-flash"]
-context_window = 1000000
-thinking_default = "high"
+# 模型键是本地模型名；可选 id 覆盖实际发往上游的 model 字段，省略时与模型名一致。
+models."deepseek-flash" = {
+    context_window = 1000000,
+    thinking_default = "high",
+    thinking = {
+        off = { thinking = { type = "disabled" } },
+        low = { thinking = { type = "enabled" }, reasoning_effort = "low" },
+        high = { thinking = { type = "enabled" }, reasoning_effort = "high" },
+        max = { thinking = { type = "enabled" }, reasoning_effort = "max" },
+    },
+}
 
-[models."deepseek/deepseek-flash".thinking]
-off = { thinking = { type = "disabled" } }
-low = { thinking = { type = "enabled" }, reasoning_effort = "low" }
-high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
-max = { thinking = { type = "enabled" }, reasoning_effort = "max" }
-
-[models."deepseek/deepseek-v4-pro"]
-context_window = 1000000
-thinking_default = "high"
-
-[models."deepseek/deepseek-v4-pro".thinking]
-off = { thinking = { type = "disabled" } }
-low = { thinking = { type = "enabled" }, reasoning_effort = "low" }
-high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
-max = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+models."deepseek-v4-pro" = {
+    context_window = 1000000,
+    thinking_default = "high",
+    thinking = {
+        off = { thinking = { type = "disabled" } },
+        low = { thinking = { type = "enabled" }, reasoning_effort = "low" },
+        high = { thinking = { type = "enabled" }, reasoning_effort = "high" },
+        max = { thinking = { type = "enabled" }, reasoning_effort = "max" },
+    },
+}
 
 [providers.bigmodel]
 protocol = "openai_chat"
 base_url = "https://open.bigmodel.cn/api/paas/v4"
-
-[providers.bigmodel.auth]
-headers = { Authorization = "Bearer ${BIGMODEL_API_KEY}" }
-
-[providers.bigmodel.compat]
+auth.headers = { Authorization = "Bearer ${BIGMODEL_API_KEY}" }
 # 非标准行为：GLM 的“交错思考 + 工具”要求回传历史 reasoning_content。
-echo_reasoning = true
+compat.echo_reasoning = true
 
-[models."bigmodel/glm-5.3"]
-context_window = 1000000
-thinking_default = "high"
+models."glm-5.3" = {
+    context_window = 1000000,
+    thinking_default = "high",
+    # GLM-5.3 系列始终开启思考，不配 off 档。
+    thinking = {
+        low = { thinking = { type = "enabled" }, reasoning_effort = "low" },
+        high = { thinking = { type = "enabled" }, reasoning_effort = "high" },
+        max = { thinking = { type = "enabled" }, reasoning_effort = "max" },
+    },
+}
 
-[models."bigmodel/glm-5.3".thinking]
-# GLM-5.3 系列始终开启思考，不配 off 档。
-low = { thinking = { type = "enabled" }, reasoning_effort = "low" }
-high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
-max = { thinking = { type = "enabled" }, reasoning_effort = "max" }
-
-[models."bigmodel/glm-5.3-flash"]
-context_window = 1000000
-thinking_default = "high"
-
-[models."bigmodel/glm-5.3-flash".thinking]
-low = { thinking = { type = "enabled" }, reasoning_effort = "low" }
-high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
-max = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+models."glm-5.3-flash" = {
+    context_window = 1000000,
+    thinking_default = "high",
+    thinking = {
+        low = { thinking = { type = "enabled" }, reasoning_effort = "low" },
+        high = { thinking = { type = "enabled" }, reasoning_effort = "high" },
+        max = { thinking = { type = "enabled" }, reasoning_effort = "max" },
+    },
+}

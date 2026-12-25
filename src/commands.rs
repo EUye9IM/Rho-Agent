@@ -127,10 +127,10 @@ fn model(session: &mut Session, arg: &str) -> Result<CommandEffect, String> {
         let provider_id = &selection.provider_id;
         let mut lines = vec![format!("供应商 {provider_id} 的可用模型：")];
         for (id, _) in config::models_in_order(session.cfg()) {
-            if config::model_provider_prefix(id) != Some(provider_id.as_str()) {
+            if config::model_provider_prefix(&id) != Some(provider_id.as_str()) {
                 continue;
             }
-            let mark = if id == &selection.model_id { "*" } else { " " };
+            let mark = if id == selection.model_id { "*" } else { " " };
             lines.push(format!("  {mark} {id}"));
         }
         return Ok(CommandEffect::Continue(lines.join("\n")));
@@ -213,7 +213,7 @@ impl CompletionData {
             .collect();
         let models = config::models_in_order(session.cfg())
             .filter(|(id, _)| config::model_provider_prefix(id) == Some(provider_id.as_str()))
-            .map(|(id, _)| id.clone())
+            .map(|(id, _)| id)
             .collect();
         let thinking = selection.model.thinking.keys().cloned().collect();
 

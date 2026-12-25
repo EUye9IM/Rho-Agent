@@ -160,34 +160,30 @@ system = "你是 rho，一个本地 AI agent。"  # 省略则不添加配置提�
 [providers.deepseek]
 protocol = "openai_chat"                        # openai_chat 或 openai_responses
 base_url = "https://api.deepseek.com"
+auth.headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
+# 该供应商与 OpenAI 标准不一致的线上格式；缺省即 OpenAI 标准行为。
+compat.echo_reasoning = true                    # 带 tools 的请求回传 reasoning_content
 
-[providers.deepseek.auth]
-headers = { Authorization = "Bearer ${DEEPSEEK_API_KEY}" }
-
-[providers.deepseek.compat]
-# 该供应商与 OpenAI 标准不一致的线上格式。这里每一项默认都是 OpenAI 行为，
-# 内置配置只为 DeepSeek 打开它需要的几项。
-echo_reasoning    = true                         # 带 tools 的请求回传 reasoning_content
-
-[models."deepseek/deepseek-v4-pro"]
-context_window   = 1000000
-thinking_default = "high"
-# api_model = "..."  # 可选：覆盖上游 model 字段
-
-[models."deepseek/deepseek-v4-pro".thinking]
-off  = { thinking = { type = "disabled" } }
-low  = { thinking = { type = "enabled" }, reasoning_effort = "low" }
-high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
-max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+models."deepseek-v4-pro" = {
+    context_window = 1000000,
+    thinking_default = "high",
+    # id = "..."                                # 可选：覆盖上游 model 字段；省略时与模型名一致
+    thinking = {
+        off  = { thinking = { type = "disabled" } },
+        low  = { thinking = { type = "enabled" }, reasoning_effort = "low" },
+        high = { thinking = { type = "enabled" }, reasoning_effort = "high" },
+        max  = { thinking = { type = "enabled" }, reasoning_effort = "max" },
+    },
+}
 ```
 
 要点：
 
-- 模型 id 全局唯一且必须带供应商前缀（`deepseek/deepseek-v4-pro`），前缀须对应已声明的供应商；上游 `model` 字段默认取第一个 `/` 之后的部分。
+- 模型声明在 `[providers.<供应商id>]` 的 `models` 表下，键是模型名；对外模型 id 为 `<供应商id>/<模型名>`（如 `deepseek/deepseek-v4-pro`），`default_model`、`--model` 与 `/model` 使用该完整 id。上游 `model` 字段默认取模型名，可用模型项中的 `id` 覆盖。
 - `protocol` 支持 `openai_chat`（Chat Completions，`/chat/completions`）与 `openai_responses`（Responses，`/responses`）；后者把历史映射为 `input` items。
 - 认证 header 中的 `${VAR}` 在选择供应商时逐个展开：变量缺失只让该供应商不可用，不影响其他供应商——除非该供应商是被显式指定的。
 - 思考档位的值是 JSON 对象片段，请求时顶层合并进 body；档位名由配置自定义。
-- `compat` 按供应商声明与 OpenAI 标准的差异：`echo_reasoning` 把 `reasoning_content` 随历史回传（OpenAI 推理模型不返回思维链，也没这个字段）。省略整段即 OpenAI 标准行为；内置 DeepSeek 配置打开了 `echo_reasoning`。
+- `compat` 按供应商声明与 OpenAI 标准的差异：`echo_reasoning` 把 `reasoning_content` 随历史回传（OpenAI 推理模型不返回思维链，也没这个字段）。省略即 OpenAI 标准行为；内置 DeepSeek 配置打开了 `echo_reasoning`。
 - `/compact` 把当前历史原样 + 末尾一条 `prompt.compact` 发给模型；不裁剪工具结果、正文或更早的轮次。成功后前导连续 system 块保留，其余全部换成一条检查点消息；中途追加的 system 消息随历史一起压缩。下一轮请求即前导 system 块 + 检查点 + 新的用户问题。失败、空回复或取消都不改动历史。原样复用前缀可以命中供应商的缓存；完整前缀超过窗口时请求失败，用 `/clear` 重开。
 - `dns` 是可选的 DoH 端点列表，配置后按声明顺序优先解析，端点全部失败才回退系统解析器；端点主机必须是 IP 字面量（形如 `https://223.5.5.5/dns-query`，IPv6 写成 `https://[2400:3200::1]/dns-query`）。成功结果按应答 TTL 缓存。Android/Termux 没有 `/etc/resolv.conf`，musl 静态构建的域名解析依赖这一项。
 - 校验严格：未知字段、悬空引用、缺失必填字段直接拒绝启动（退出码 2，并给出配置路径；TOML 语法错误另带行号）。

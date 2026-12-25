@@ -398,12 +398,13 @@ mod tests {
             base_url: "https://api.example.com/".into(),
             auth: Default::default(),
             compat: CompatConfig::default(),
+            models: Default::default(),
         }
     }
 
     fn model() -> Model {
         Model {
-            api_model: None,
+            id: None,
             context_window: 1,
             thinking_default: None,
             thinking: Default::default(),

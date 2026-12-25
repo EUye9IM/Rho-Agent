@@ -318,11 +318,8 @@ fn config_toml_with_protocol(
 [providers.mock]
 protocol = "{protocol}"
 base_url = "{base_url}"
+models."m" = {{ context_window = 10000 }}
 {provider_extra}
-
-[models."mock/m"]
-context_window = 10000
-
 "#
     )
 }
@@ -538,17 +535,21 @@ default_model = "noprefix"
 [providers.x]
 protocol = "openai_chat"
 base_url = "http://localhost"
-[models.bad]
-context_window = 1
-thinking_default = "high"
-[models.bad.thinking]
-low = { thinking = { type = "enabled" } }
+models.bad = {
+    id = "",
+    context_window = 1,
+    thinking_default = "high",
+    thinking = {
+        low = { thinking = { type = "enabled" } },
+    },
+}
 "#;
     let err = config::load_str(toml, "<测试配置>").unwrap_err();
     assert!(err.contains("default_provider"));
     assert!(err.contains("default_model"));
     assert!(err.contains("thinking_default"));
-    assert!(err.contains("provider 前缀"));
+    assert!(err.contains("providers.x.models.bad.id"));
+    assert!(err.contains("必填字段不能为空"));
 }
 
 fn run_bash(command: &str, timeout: i64, cancel: &Cancel) -> rho::tools::ToolResult {

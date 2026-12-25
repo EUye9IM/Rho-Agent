@@ -45,7 +45,6 @@ pub struct Config {
     pub default_model: Option<String>,
     pub max_tool_steps: Option<u32>,
     pub providers: OrderedMap<Provider>,
-    pub models: OrderedMap<Model>,
     /// DoH 端点：配置后按声明顺序优先解析，全部失败才回退系统解析器。
     #[serde(default)]
     pub dns: Vec<String>,
@@ -75,6 +74,9 @@ pub struct Provider {
     pub auth: AuthConfig,
     #[serde(default)]
     pub compat: CompatConfig,
+    /// 模型表：键是模型名，对外模型 id 为 `<供应商id>/<模型名>`。
+    #[serde(default)]
+    pub models: OrderedMap<Model>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -98,8 +100,9 @@ pub struct CompatConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Model {
-    /// 上游 model 字段：默认取 id 第一个 '/' 之后的部分，api_model 可覆盖
-    pub api_model: Option<String>,
+    /// 上游 model 字段：省略时与模型名一致
+    #[serde(default)]
+    pub id: Option<String>,
     pub context_window: u64,
     #[serde(default)]
     pub thinking_default: Option<String>,
@@ -230,11 +233,9 @@ pub fn model_provider_prefix(model_id: &str) -> Option<&str> {
         .and_then(|(p, m)| (!p.is_empty() && !m.is_empty()).then_some(p))
 }
 
-/// 某供应商声明顺序中的第一个模型。
+/// 某供应商声明顺序中的第一个模型（返回模型名与模型）。
 pub fn first_model_for<'a>(cfg: &'a Config, provider_id: &str) -> Option<(&'a String, &'a Model)> {
-    cfg.models
-        .iter()
-        .find(|(id, _)| model_provider_prefix(id) == Some(provider_id))
+    cfg.providers.get(provider_id)?.models.iter().next()
 }
 
 fn header_pairs(provider: &Provider) -> Vec<(String, String)> {
@@ -275,12 +276,12 @@ pub fn selection_for_provider(cfg: &Config, provider_id: &str) -> Result<Selecti
         .get(provider_id)
         .ok_or_else(|| format!("未声明的供应商：{provider_id}"))?;
     let provider = expand_provider(provider).map_err(|e| provider_unavailable(provider_id, e))?;
-    let (model_id, model) = first_model_for(cfg, provider_id)
+    let (model_name, model) = first_model_for(cfg, provider_id)
         .ok_or_else(|| format!("供应商 {provider_id} 未声明任何模型"))?;
     Ok(Selection {
         provider_id: provider_id.to_string(),
         provider,
-        model_id: model_id.clone(),
+        model_id: format!("{provider_id}/{model_name}"),
         model: model.clone(),
         thinking: model.thinking_default.clone(),
     })
@@ -428,7 +429,11 @@ pub fn thinking_level_err(model: &Model, model_id: &str, level: &str) -> Option<
 }
 
 pub fn find_model<'a>(cfg: &'a Config, id: &str) -> Option<&'a Model> {
-    cfg.models.get(id)
+    let (provider_id, model_name) = id.split_once('/')?;
+    if provider_id.is_empty() || model_name.is_empty() {
+        return None;
+    }
+    cfg.providers.get(provider_id)?.models.get(model_name)
 }
 
 /// 声明顺序迭代（OrderedMap 保序）。
@@ -436,8 +441,14 @@ pub fn providers_in_order(cfg: &Config) -> impl Iterator<Item = (&String, &Provi
     cfg.providers.iter()
 }
 
-pub fn models_in_order(cfg: &Config) -> impl Iterator<Item = (&String, &Model)> {
-    cfg.models.iter()
+/// 按供应商声明顺序与各供应商模型声明顺序迭代，键为完整模型 id。
+pub fn models_in_order(cfg: &Config) -> impl Iterator<Item = (String, &Model)> {
+    cfg.providers.iter().flat_map(|(provider_id, provider)| {
+        provider
+            .models
+            .iter()
+            .map(move |(model_name, model)| (format!("{provider_id}/{model_name}"), model))
+    })
 }
 
 #[cfg(test)]
@@ -497,8 +508,10 @@ mod tests {
         let cfg = load_str(BUILTIN_TOML, "t").unwrap();
         assert!(cfg.providers["deepseek"].compat.echo_reasoning);
         assert!(cfg.providers["bigmodel"].compat.echo_reasoning);
-        assert!(cfg.models.contains_key("bigmodel/glm-5.3"));
-        assert!(cfg.models.contains_key("bigmodel/glm-5.3-flash"));
+        assert!(cfg.providers["bigmodel"].models.contains_key("glm-5.3"));
+        assert!(cfg.providers["bigmodel"]
+            .models
+            .contains_key("glm-5.3-flash"));
         assert!(!CompatConfig::default().echo_reasoning);
     }
 
@@ -540,24 +553,24 @@ mod tests {
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
+models."m" = {
+    context_window = 1000,
+    thinking_default = "high",
+    thinking = {
+        low = { thinking = { type = "enabled" } },
+        high = { thinking = { type = "enabled" } },
+    },
+}
+models."n" = {
+    context_window = 1000,
+}
 
 [providers.other]
 protocol = "openai_responses"
 base_url = "http://127.0.0.1:2"
-
-[models."mock/m"]
-context_window = 1000
-thinking_default = "high"
-
-[models."mock/m".thinking]
-low = { thinking = { type = "enabled" } }
-high = { thinking = { type = "enabled" } }
-
-[models."mock/n"]
-context_window = 1000
-
-[models."other/m2"]
-context_window = 1000
+models."m2" = {
+    context_window = 1000,
+}
 "#;
 
     #[test]

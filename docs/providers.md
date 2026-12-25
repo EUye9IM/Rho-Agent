@@ -4,8 +4,8 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 `openai_responses`（Responses，`/responses`）。请求体按 OpenAI 的标准形状组装，与标准不一致的
 上游差异由两处表达：
 
-- `[providers.<id>.compat]`：非标准的线上字段差异，逐项开关（见下文）。
-- `[models."<provider>/<model>".thinking]`：思考档位片段，请求时顶层合并进 body，形状由供应商决定。
+- `compat`（写在 `[providers.<id>]` 内，如 `compat.echo_reasoning = true`）：非标准的线上字段差异，逐项开关（见下文）。
+- `models.<模型名>.thinking`（写在 `[providers.<id>]` 内）：思考档位片段，请求时顶层合并进 body，形状由供应商决定。
 
 内置源是 `src/config/default.toml`（与 `rho --init` 写出的配置文件内容一致），包含 DeepSeek
 与 BigModel（`deepseek/deepseek-flash`、`deepseek/deepseek-v4-pro`、`bigmodel/glm-5.3`、
@@ -30,7 +30,7 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 
 | 字段 | 取值 |
 |---|---|
-| `model` | `Model.api_model`，未设置时取模型 id 中第一个 `/` 之后的部分 |
+| `model` | `Model.id`，未设置时取模型名（完整模型 id `<provider>/<model>` 中第一个 `/` 之后的部分） |
 | `messages` | 历史原样映射：`system` / `user` / `assistant` / `tool`；多条 `Msg::System` 按历史顺序映射为多条 `system` 消息（`hint` 不发送）；assistant 的 `content` 在纯工具调用时为 `null`，`tool_calls` 用 `id` + `type: "function"`；`Msg::Summary`（`/compact` 的检查点）映射为 `system` |
 | `stream` | 恒为 `true` |
 | `tools` | 内置四个工具的 `ToolSpec` 映射为 `function` 数组，每个请求都带 |
@@ -55,12 +55,13 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 
 ## compat 开关
 
-声明在供应商下，语义是"该供应商与 OpenAI 标准的差异"。缺省整段即 OpenAI 标准行为；
+声明在供应商下，语义是"该供应商与 OpenAI 标准的差异"。省略即 OpenAI 标准行为；
 外部配置完全替换内置配置，不合并。
 
 ```toml
-[providers.deepseek.compat]
-echo_reasoning = true   # 带 tools 的请求回传 reasoning_content
+[providers.deepseek]
+# ...
+compat.echo_reasoning = true   # 带 tools 的请求回传 reasoning_content
 ```
 
 | 开关 | 默认 | 打开后的效果 | 生效位置 |
@@ -75,11 +76,18 @@ echo_reasoning = true   # 带 tools 的请求回传 reasoning_content
 `reasoning_effort` 强度：
 
 ```toml
-[models."deepseek/deepseek-v4-pro".thinking]
-off  = { thinking = { type = "disabled" } }
-low  = { thinking = { type = "enabled" }, reasoning_effort = "low" }
-high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
-max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+[providers.deepseek]
+# ...
+models."deepseek-v4-pro" = {
+    context_window = 1000000,
+    thinking_default = "high",
+    thinking = {
+        off  = { thinking = { type = "disabled" } },
+        low  = { thinking = { type = "enabled" }, reasoning_effort = "low" },
+        high = { thinking = { type = "enabled" }, reasoning_effort = "high" },
+        max  = { thinking = { type = "enabled" }, reasoning_effort = "max" },
+    },
+}
 ```
 
 片段与协议强相关：上面的形状是 Chat Completions 的写法，换成 `openai_responses` 时要按该协议的
@@ -96,37 +104,39 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 [providers.bigmodel]
 protocol = "openai_chat"
 base_url = "https://open.bigmodel.cn/api/paas/v4"
-
-[providers.bigmodel.auth]
-headers = { Authorization = "Bearer ${BIGMODEL_API_KEY}" }
-
-[providers.bigmodel.compat]
+auth.headers = { Authorization = "Bearer ${BIGMODEL_API_KEY}" }
 # GLM 的“交错思考 + 工具”要求历史 reasoning_content 随请求回传。
-echo_reasoning = true
+compat.echo_reasoning = true
 
-[models."bigmodel/glm-5.3"]
-context_window = 1000000
-thinking_default = "high"
-
-[models."bigmodel/glm-5.3".thinking]
-low  = { thinking = { type = "enabled" }, reasoning_effort = "low" }
-high = { thinking = { type = "enabled" }, reasoning_effort = "high" }
-max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
+models."glm-5.3" = {
+    context_window = 1000000,
+    thinking_default = "high",
+    thinking = {
+        low  = { thinking = { type = "enabled" }, reasoning_effort = "low" },
+        high = { thinking = { type = "enabled" }, reasoning_effort = "high" },
+        max  = { thinking = { type = "enabled" }, reasoning_effort = "max" },
+    },
+}
 ```
 
+- 模型表的键是模型名，对外模型 id 为 `bigmodel/<模型名>`；本地键名与上游 `model` 字段不同时，
+  用模型项的 `id` 覆盖。
 - GLM-5.3 与 GLM-5.3-Flash 的上下文窗口是 1M，始终开启思考；档位只配 `low` / `high` / `max`，
   `reasoning_effort` 也只接受这三个值。GLM-5.3-Flash 的模型 id 是 `bigmodel/glm-5.3-flash`，
   档位表与 GLM-5.3 相同。
 - 旧模型（如 GLM-4.5-Air，128K 上下文）只用 `thinking.type`，不配 `reasoning_effort`：
 
   ```toml
-  [models."bigmodel/glm-4.5-air"]
-  context_window = 128000
-  thinking_default = "high"
-
-  [models."bigmodel/glm-4.5-air".thinking]
-  off  = { thinking = { type = "disabled" } }
-  high = { thinking = { type = "enabled" } }
+  [providers.bigmodel]
+  # ...
+  models."glm-4.5-air" = {
+      context_window = 128000,
+      thinking_default = "high",
+      thinking = {
+          off  = { thinking = { type = "disabled" } },
+          high = { thinking = { type = "enabled" } },
+      },
+  }
   ```
 
   切换模型只改配置，不需要改代码。

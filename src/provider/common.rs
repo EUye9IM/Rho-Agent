@@ -3,9 +3,9 @@
 use crate::config::{Model, Provider};
 use serde_json::Value;
 
-/// 上游 model 字段：默认取模型 id 第一个 '/' 之后的部分，`api_model` 可覆盖。
+/// 上游 model 字段：默认取模型名（完整模型 id 第一个 '/' 之后的部分），`Model::id` 可覆盖。
 pub(super) fn model_name(model: &Model, model_id: &str) -> String {
-    model.api_model.clone().unwrap_or_else(|| {
+    model.id.clone().unwrap_or_else(|| {
         model_id
             .split_once('/')
             .map(|(_, m)| m)

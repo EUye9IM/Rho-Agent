@@ -134,7 +134,7 @@ impl TurnAcc {
 pub trait ProviderAdapter: Send + Sync {
     fn endpoint(&self, p: &Provider) -> String;
     /// `model_id` 是全局唯一 id（如 deepseek/deepseek-v4-pro）：上游 model 字段
-    /// 默认取其第一个 '/' 之后的部分，`Model::api_model` 可覆盖。
+    /// 默认取其第一个 '/' 之后的部分（即模型名），`Model::id` 可覆盖。
     fn build_body(
         &self,
         hist: &[Msg],

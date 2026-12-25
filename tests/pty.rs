@@ -218,12 +218,8 @@ fn write_config(base_url: &str) -> String {
 [providers.mock]
 protocol = "openai_chat"
 base_url = "{base_url}"
-[providers.mock.auth]
-headers = {{ Authorization = "Bearer sk-pty-test" }}
-
-[models."mock/m"]
-context_window = 10000
-
+auth.headers = {{ Authorization = "Bearer sk-pty-test" }}
+models."m" = {{ context_window = 10000 }}
 "#
         ),
     )

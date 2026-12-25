@@ -249,6 +249,7 @@ mod tests {
             base_url: "https://api.example.com/".into(),
             auth: Default::default(),
             compat: CompatConfig::default(),
+            models: Default::default(),
         }
     }
 
@@ -265,7 +266,7 @@ mod tests {
     fn body_omits_output_limit() {
         let a = OpenAiChatAdapter::new(compat(false));
         let model = Model {
-            api_model: None,
+            id: None,
             context_window: 1,
             thinking_default: None,
             thinking: Default::default(),
@@ -276,10 +277,23 @@ mod tests {
     }
 
     #[test]
+    fn body_uses_configured_model_id() {
+        let a = OpenAiChatAdapter::new(compat(false));
+        let model = Model {
+            id: Some("upstream-model".into()),
+            context_window: 1,
+            thinking_default: None,
+            thinking: Default::default(),
+        };
+        let body = a.build_body(&[], &model, "p/m", None, &[]);
+        assert_eq!(body["model"], "upstream-model");
+    }
+
+    #[test]
     fn body_maps_messages_and_thinking() {
         let a = OpenAiChatAdapter::new(compat(true));
         let model = Model {
-            api_model: None,
+            id: None,
             context_window: 1,
             thinking_default: None,
             thinking: Default::default(),
@@ -319,7 +333,7 @@ mod tests {
     fn body_keeps_multiple_system_messages_and_drops_hint() {
         let a = OpenAiChatAdapter::new(compat(false));
         let model = Model {
-            api_model: None,
+            id: None,
             context_window: 1,
             thinking_default: None,
             thinking: Default::default(),
@@ -391,7 +405,7 @@ mod tests {
     fn stream_usage_is_always_requested() {
         let a = OpenAiChatAdapter::new(compat(false));
         let model = Model {
-            api_model: None,
+            id: None,
             context_window: 1,
             thinking_default: None,
             thinking: Default::default(),

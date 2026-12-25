@@ -20,9 +20,7 @@ const CONFIG_TOML: &str = r#"
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
-
-[models."mock/m"]
-context_window = 1000
+models."m" = { context_window = 1000 }
 "#;
 
 /// launcher 不发真实请求，base_url 仅需通过校验。
@@ -692,9 +690,7 @@ fn session_with(top_extra: &str) -> Session {
 [providers.mock]
 protocol = "openai_chat"
 base_url = "http://127.0.0.1:1"
-
-[models."mock/m"]
-context_window = 1000
+models."m" = {{ context_window = 1000 }}
 "#
     );
     let cfg = config::load_str(&toml, "<测试配置>").unwrap();

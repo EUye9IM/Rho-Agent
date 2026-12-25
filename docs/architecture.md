@@ -37,7 +37,7 @@ src/
   main.rs        参数解析（手写）、退出码、组装启动
   config/        配置加载与严格校验
     mod.rs       结构定义、配置来源解析（--config > 默认路径 > 内置）、--init 写出内置配置、内置默认配置（include_str! + 解析）
-    validate.rs  悬空引用 / 前缀对应 / 取值校验，一次收集全部语义错误并报告配置路径
+    validate.rs  悬空引用 / 嵌套模型表 / 取值校验，一次收集全部语义错误并报告配置路径
     expand.rs    header 值 ${VAR} 展开；明文密钥告警
   message.rs     与协议解耦的消息模型 Msg / AssistantMsg / ToolCall / ToolStatus
                  （chat 与 provider 共用；serde 表示即会话文件格式）
