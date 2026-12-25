@@ -4,7 +4,8 @@
 //! 模块布局与依赖方向（单向向下）：
 //! repl → commands/chat/ui；commands → chat/completion，chat → provider → sse/message，
 //! chat → prompt → message，chat → tools → term，chat → store → message；
-//! ui → completion/render → text，render → markdown；context → text；config 被所有层读，不反向依赖。
+//! ui → completion/render → text，render → markdown → style；context → text；
+//! config 被所有层读，不反向依赖。
 
 pub mod agents;
 pub mod chat;
@@ -20,6 +21,7 @@ pub mod render;
 pub mod repl;
 pub mod sse;
 pub mod store;
+mod style;
 pub mod term;
 pub mod text;
 pub mod tools;

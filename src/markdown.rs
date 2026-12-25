@@ -1,31 +1,23 @@
 //! 正文 markdown 渲染：流式输入，按行识别块结构，行内标记交给 pulldown-cmark。
 //!
-//! 块级识别只覆盖终端里成立的子集：标题、无序/有序列表（按缩进分层）、引用、
-//! 逗号分隔的代码块、分隔线。表格、图片、HTML、脚注按原文输出。
-//! 流式切分以行为界：完整行立即渲染；未完成的行只有在确认不含行内标记时
-//! 才原样输出，其余留到换行或 `flush`。
+//! 块级识别覆盖终端里成立的子集：标题、无序/有序列表（按缩进分层）、引用、
+//! 围栏代码块、分隔线、块级公式与表格。表格整块缓冲后按列宽对齐；图片、HTML、
+//! 脚注按原文输出。流式切分以行为界：完整行立即渲染；未完成的行只有在确认
+//! 不含行内标记时才原样输出，其余留到换行或 `flush`。
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use unicode_width::UnicodeWidthStr;
 
-const RESET: &str = "\x1b[0m";
-const DIM: &str = "\x1b[2m";
-const BOLD_ON: &str = "\x1b[1m";
-const BOLD_OFF: &str = "\x1b[22m";
-const ITALIC_ON: &str = "\x1b[3m";
-const ITALIC_OFF: &str = "\x1b[23m";
-const STRIKE_ON: &str = "\x1b[9m";
-const STRIKE_OFF: &str = "\x1b[29m";
-const CODE_ON: &str = "\x1b[36m";
-const CODE_OFF: &str = "\x1b[39m";
-const HEADING_ON: &str = "\x1b[1;36m";
+use crate::style::{
+    BOLD, BOLD_CYAN, BOLD_OFF, CYAN, CYAN_OFF, DIM, ITALIC, ITALIC_OFF, RESET, STRIKE, STRIKE_OFF,
+};
 
 /// 分隔线的固定宽度（不读终端宽度，避免 render 依赖终端）。
 const RULE_WIDTH: usize = 40;
 /// 列表每层缩进的空格数。
 const LIST_INDENT: usize = 2;
-/// 代码块内容的缩进（视觉上区别于正文）。
-const CODE_INDENT: &str = "    ";
+/// 块级公式内容的缩进（视觉上区别于正文）。
+const MATH_INDENT: &str = "    ";
 
 /// 打开围栏代码块的标记。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,14 +146,14 @@ impl Markdown {
             return;
         }
 
-        // 代码块内：内容原样，不做行内解析。
+        // 代码块内：内容原样，不做行内解析；青色输出，先关掉思考块的暗淡色。
         if let Some(fence) = self.fence {
             if closes_fence(line, fence) {
                 self.fence = None;
                 return;
             }
-            out.push_str(DIM);
-            out.push_str(CODE_INDENT);
+            out.push_str(BOLD_OFF);
+            out.push_str(CYAN);
             out.push_str(line);
             out.push_str(RESET);
             out.push_str(self.base);
@@ -269,7 +261,7 @@ impl Markdown {
             // 保留原始 `#` 数量：纯靠颜色分不出六级标题。
             out.push_str(&"#".repeat(level));
             out.push(' ');
-            out.push_str(HEADING_ON);
+            out.push_str(BOLD_CYAN);
             render_inline(text, self.base, out);
             out.push_str(RESET);
             out.push_str(self.base);
@@ -339,11 +331,11 @@ fn render_inline(text: &str, base: &str, out: &mut String) {
 
     for event in Parser::new_ext(text, options) {
         match event {
-            Event::Start(Tag::Strong) => out.push_str(BOLD_ON),
+            Event::Start(Tag::Strong) => out.push_str(BOLD),
             Event::End(TagEnd::Strong) => close_style(out, BOLD_OFF, base),
-            Event::Start(Tag::Emphasis) => out.push_str(ITALIC_ON),
+            Event::Start(Tag::Emphasis) => out.push_str(ITALIC),
             Event::End(TagEnd::Emphasis) => close_style(out, ITALIC_OFF, base),
-            Event::Start(Tag::Strikethrough) => out.push_str(STRIKE_ON),
+            Event::Start(Tag::Strikethrough) => out.push_str(STRIKE),
             Event::End(TagEnd::Strikethrough) => close_style(out, STRIKE_OFF, base),
             Event::Start(Tag::Link { dest_url, .. }) => link = Some(dest_url.to_string()),
             Event::End(TagEnd::Link) => {
@@ -356,14 +348,14 @@ fn render_inline(text: &str, base: &str, out: &mut String) {
                 }
             }
             Event::Code(code) => {
-                out.push_str(CODE_ON);
+                out.push_str(CYAN);
                 out.push_str(&code);
-                close_style(out, CODE_OFF, base);
+                close_style(out, CYAN_OFF, base);
             }
             Event::Text(text) => out.push_str(&text),
             // 公式只去掉定界符：\frac、^、_ 这类仍是字面量，终端无法排版。
             Event::InlineMath(math) | Event::DisplayMath(math) => {
-                out.push_str(ITALIC_ON);
+                out.push_str(ITALIC);
                 out.push_str(DIM);
                 out.push_str(&math);
                 close_style(out, RESET, base);
@@ -390,8 +382,8 @@ fn single_display_math(line: &str) -> Option<&str> {
 /// 块级公式的一行：四空格缩进 + 暗淡斜体。
 fn render_math_line(text: &str, prefix: &str, base: &str, newline: bool, out: &mut String) {
     out.push_str(prefix);
-    out.push_str(CODE_INDENT);
-    out.push_str(ITALIC_ON);
+    out.push_str(MATH_INDENT);
+    out.push_str(ITALIC);
     out.push_str(DIM);
     out.push_str(text);
     close_style(out, RESET, base);
@@ -528,7 +520,7 @@ fn write_row(
         out.push(' ');
         out.push_str(&" ".repeat(left));
         if header {
-            out.push_str(HEADING_ON);
+            out.push_str(BOLD_CYAN);
         }
         render_inline(cell, base, out);
         if header {
@@ -788,7 +780,7 @@ mod tests {
     fn inline_math_drops_delimiters_and_is_dim_italic() {
         assert_eq!(
             render("$E = mc^2$\n"),
-            format!("{ITALIC_ON}{DIM}E = mc^2{RESET}\n")
+            format!("{ITALIC}{DIM}E = mc^2{RESET}\n")
         );
     }
 
@@ -796,14 +788,14 @@ mod tests {
     fn single_line_display_math_is_indented() {
         assert_eq!(
             render("$$x + y$$\n"),
-            format!("{CODE_INDENT}{ITALIC_ON}{DIM}x + y{RESET}\n")
+            format!("{MATH_INDENT}{ITALIC}{DIM}x + y{RESET}\n")
         );
     }
 
     #[test]
     fn multi_line_display_math_is_indented_per_line() {
         let out = render("$$\na = b\nc = d\n$$\n");
-        let line = format!("{CODE_INDENT}{ITALIC_ON}{DIM}");
+        let line = format!("{MATH_INDENT}{ITALIC}{DIM}");
         assert_eq!(out.matches(&line).count(), 2, "out was {out:?}");
         assert!(!out.contains("$$"), "out was {out:?}");
     }
@@ -844,7 +836,16 @@ mod tests {
     fn fenced_code_keeps_inner_markdown_literal() {
         assert_eq!(
             render("```\n**not bold**\n```\n"),
-            format!("{DIM}    **not bold**{RESET}\n")
+            format!("{BOLD_OFF}{CYAN}**not bold**{RESET}\n")
+        );
+    }
+
+    #[test]
+    fn fenced_code_drops_dim_and_restores_base() {
+        let mut md = Markdown::with_base(DIM);
+        assert_eq!(
+            md.push("```\ncode\n```\n"),
+            format!("{BOLD_OFF}{CYAN}code{RESET}{DIM}\n")
         );
     }
 
@@ -855,7 +856,11 @@ mod tests {
         // 长度不足的 ``` 不关闭 ````。
         assert_eq!(
             first,
-            format!("{DIM}    code{RESET}\n{DIM}    ```{RESET}\n{DIM}    still code{RESET}\n")
+            format!(
+                "{BOLD_OFF}{CYAN}code{RESET}\n\
+                 {BOLD_OFF}{CYAN}```{RESET}\n\
+                 {BOLD_OFF}{CYAN}still code{RESET}\n"
+            )
         );
     }
 
@@ -955,7 +960,7 @@ mod tests {
     fn table_aligns_columns_and_keeps_cjk_width() {
         let out = render("| 名称 | 大小 |\n|------|-----:|\n| rho | 1.9M |\n");
         let expected = format!(
-            "{DIM}│{RESET} {HEADING_ON}名称{RESET} {DIM}│{RESET} {HEADING_ON}大小{RESET} {DIM}│{RESET}\n\
+            "{DIM}│{RESET} {BOLD_CYAN}名称{RESET} {DIM}│{RESET} {BOLD_CYAN}大小{RESET} {DIM}│{RESET}\n\
              {DIM}├──────┼──────┤{RESET}\n\
              {DIM}│{RESET} rho  {DIM}│{RESET} 1.9M {DIM}│{RESET}\n"
         );

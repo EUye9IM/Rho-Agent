@@ -1,5 +1,5 @@
-//! 渲染：思考暗淡色、正文原样、提示符/输入着色、工具行与结果状态色、提示符前状态栏。
-//! 颜色固定。
+//! 渲染：思考块暗淡色 + markdown、正文 markdown、提示符/输入着色、工具行与结果
+//! 状态色、提示符前状态栏。颜色固定。
 //!
 //! `Renderer` 是有状态格式化器：跨事件维护当前样式块，把「进入块」与「离开块」
 //! 各自只输出一次 ANSI（思考块一次 `\x1b[2m` … 一次 `\x1b[0m`），不随每个 delta
@@ -15,7 +15,7 @@ use crate::tools::ToolStatus;
 pub enum RenderEvent {
     /// 思考内容增量（暗淡色实时输出）
     ReasoningDelta(String),
-    /// 正文增量（原样输出，不渲染 markdown）
+    /// 正文增量（经 markdown 渲染）
     TextDelta(String),
     /// 提示符前状态栏：先确保行首（收起思考块、必要时补换行），再输出暗淡单行。
     /// REPL 在初始提示、回合或命令之后的新提示前发它，保证半截正文不会贴住提示符。
@@ -43,37 +43,29 @@ pub enum RenderEvent {
 /// 提示符。宽度按字节数算（纯 ASCII）。
 pub const PROMPT: &str = "rho> ";
 
-/// ANSI 样式（固定转义，无颜色开关；终态由 Ui/term 决定是否解释）。
-const RESET: &str = "\x1b[0m";
-const DIM_OPEN: &str = "\x1b[2m";
-const PROMPT_OPEN: &str = "\x1b[1;36m";
-const INPUT_OPEN: &str = "\x1b[36m";
-const TOOL_CALL_OPEN: &str = "\x1b[35m";
-const SUCCESS_OPEN: &str = "\x1b[32m";
-const FAILURE_OPEN: &str = "\x1b[31m";
-const INTERRUPTED_OPEN: &str = "\x1b[33m";
+use crate::style::{BOLD_CYAN, CYAN, DIM, GREEN, MAGENTA, RED, RESET, YELLOW};
 
 /// 重放 `Msg::Summary` 时的标记行。
 const SUMMARY_MARKER: &str = "── 上下文摘要 ──";
 
 /// ANSI 暗淡色包裹单个片段（`ui/helper.rs` 的灰提示使用）。
 pub fn dim(s: &str) -> String {
-    format!("{DIM_OPEN}{s}{RESET}")
+    format!("{DIM}{s}{RESET}")
 }
 
 /// 提示符：粗体青色。
 pub fn prompt(s: &str) -> String {
-    format!("{PROMPT_OPEN}{s}{RESET}")
+    format!("{BOLD_CYAN}{s}{RESET}")
 }
 
 /// 用户输入：青色。
 pub fn input(s: &str) -> String {
-    format!("{INPUT_OPEN}{s}{RESET}")
+    format!("{CYAN}{s}{RESET}")
 }
 
 /// 工具调用单行：`→ <工具名>: <摘要>`，品红色。
 pub fn tool_call_line(name: &str, summary: &str) -> String {
-    format!("{TOOL_CALL_OPEN}→ {name}: {summary}{RESET}")
+    format!("{MAGENTA}→ {name}: {summary}{RESET}")
 }
 
 /// 工具结果按行输出，换行归一化为 `\n`；成功绿色、失败红色、打断黄色。
@@ -84,9 +76,9 @@ pub fn tool_result_block(content: &str, status: ToolStatus) -> String {
         content.lines().collect::<Vec<_>>().join("\n")
     };
     match status {
-        ToolStatus::Success => format!("{SUCCESS_OPEN}{body}{RESET}"),
-        ToolStatus::Failure => format!("{FAILURE_OPEN}{body}{RESET}"),
-        ToolStatus::Interrupted => format!("{INTERRUPTED_OPEN}{body}{RESET}"),
+        ToolStatus::Success => format!("{GREEN}{body}{RESET}"),
+        ToolStatus::Failure => format!("{RED}{body}{RESET}"),
+        ToolStatus::Interrupted => format!("{YELLOW}{body}{RESET}"),
     }
 }
 
@@ -199,7 +191,7 @@ impl Default for Renderer {
         Self {
             block: Block::Idle,
             text: Markdown::new(),
-            reasoning: Markdown::with_base(DIM_OPEN),
+            reasoning: Markdown::with_base(DIM),
         }
     }
 }
@@ -216,11 +208,11 @@ impl Renderer {
         match ev {
             RenderEvent::ReasoningDelta(s) => {
                 match self.block {
-                    Block::Idle => out.stdout.push_str(DIM_OPEN),
+                    Block::Idle => out.stdout.push_str(DIM),
                     Block::Text => {
                         self.close(&mut out.stdout);
                         out.stdout.push('\n');
-                        out.stdout.push_str(DIM_OPEN);
+                        out.stdout.push_str(DIM);
                     }
                     Block::Reasoning => {}
                 }
@@ -526,11 +518,12 @@ mod tests {
     fn reasoning_renders_markdown_and_keeps_dim() {
         let mut r = Renderer::new();
         let out = r.event(&RenderEvent::ReasoningDelta("**重点**\n".into()));
-        assert!(out.stdout.starts_with(DIM_OPEN), "out was {:?}", out.stdout);
+        assert!(out.stdout.starts_with(DIM), "out was {:?}", out.stdout);
         assert!(out.stdout.contains("\x1b[1m"), "out was {:?}", out.stdout);
         // 关闭加粗（SGR 22 也会关 dim）后重新应用暗淡色。
         assert!(
-            out.stdout.contains(&format!("\x1b[22m{DIM_OPEN}")),
+            out.stdout
+                .contains(&format!("{}{DIM}", crate::style::BOLD_OFF)),
             "out was {:?}",
             out.stdout
         );
