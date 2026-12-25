@@ -78,7 +78,15 @@ impl Cancel {
         matches!(self.state(), SignalState::Quit)
     }
 
-    /// 切轮（每次用户输入触发的新回合开始前调用）。
+    /// 清掉单次取消记录（操作完整返回后调用）；已累计的 quit 保留。
+    pub fn clear_cancel(&self) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.count == 1 {
+            state.count = 0;
+        }
+    }
+
+    /// 切轮（每次提交的输入开始前调用）。
     /// 返回 prev_quit：true 表示旧轮遗留退出请求，应退出程序。
     pub fn advance_epoch(&self) -> bool {
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -219,6 +227,18 @@ mod tests {
         c.inject();
         c.inject();
         assert!(c.advance_epoch());
+        assert_eq!(c.state(), SignalState::Quit);
+    }
+
+    #[test]
+    fn clear_cancel_discards_single_but_keeps_quit() {
+        let c = Cancel::new();
+        c.inject();
+        c.clear_cancel();
+        assert_eq!(c.state(), SignalState::None);
+        c.inject();
+        c.inject();
+        c.clear_cancel();
         assert_eq!(c.state(), SignalState::Quit);
     }
 

@@ -66,12 +66,14 @@ pub fn run(ui: &mut dyn Ui, mut session: Session, cancel: &Cancel) -> Result<(),
                     continue;
                 }
                 status_pending = true;
+                // 切轮：每条提交的输入（含斜杠命令）都开启新轮。旧轮未消费的 quit 结转到
+                // 下一轮，提示符缝隙里误记的单次 cancel 丢弃；双按退出已由循环顶部拦截。
+                if cancel.advance_epoch() {
+                    return Err(ReplExit::Quit);
+                }
                 // 命令的 `/` 必须紧贴行首：行首留空白就让整行按普通输入发送，
                 // 这样 `/home/x` 这类路径可以直接交给模型。
                 if line.starts_with('/') {
-                    // 清掉上一轮被打断后遗留的单次 Ctrl-C，避免命令里的流式请求
-                    // （/compact）一启动就被旧的取消状态打断；双按退出已由循环顶部拦截。
-                    cancel.advance_epoch();
                     let result = handle_command(ui, &mut session, cancel, trimmed)?;
                     check_fatal(ui)?;
                     if cancel.is_quit() {
@@ -83,11 +85,8 @@ pub fn run(ui: &mut dyn Ui, mut session: Session, cancel: &Cancel) -> Result<(),
                     }
                 }
 
-                // 切轮：旧轮未消费的 quit 结转到下一轮。
-                if cancel.advance_epoch() {
-                    return Err(ReplExit::Quit);
-                }
                 let turn = session.turn(ui, cancel, trimmed);
+                cancel.clear_cancel();
                 check_fatal(ui)?;
                 // turn 内部任何返回路径都不应把 pending quit 丢给下一次输入。
                 if cancel.is_quit() {
@@ -131,7 +130,9 @@ fn handle_command(
             Ok(CommandResult::Continue)
         }
         Ok(CommandEffect::Compact) => {
-            session.compact(ui, cancel).map_err(|_| ReplExit::Quit)?;
+            let result = session.compact(ui, cancel);
+            cancel.clear_cancel();
+            result.map_err(|_| ReplExit::Quit)?;
             Ok(CommandResult::Continue)
         }
         Ok(CommandEffect::Clear) => {

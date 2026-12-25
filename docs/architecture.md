@@ -275,7 +275,7 @@ struct State { count: u32 /*当前轮 Ctrl-C 次数*/, prev_quit: bool }
 ```
 
 - **异步信号安全**：信号处理器只做最小动作（向 socketpair 写一个字节）；取锁和追加计数都由**专用信号线程**在普通线程上下文完成。活动操作（流式/工具）期间，Ctrl-C 记录只由这个线程产生；REPL 输入态的 Ctrl-C 走 rustyline 按键路径（见 ui 模块一节）。专用线程与主线程切轮在同一锁内串行化——信号线程先拿锁则记入旧轮并被结转，切轮先拿锁则记入新轮，两种顺序新轮都能看到，旧轮尚未消费的 quit 会结转，下一轮仍触发退出。
-- 主线程查询：锁内看 `prev_quit`（则退出）或当前轮计数——1 为 cancel，≥2 为 quit；切轮（`advance_epoch`）时计数清零，旧轮 quit 结转为 `prev_quit`，旧轮单次 cancel 作废。
+- 主线程查询：锁内看 `prev_quit`（则退出）或当前轮计数——1 为 cancel，≥2 为 quit；`turn` / `/compact` 返回后 `clear_cancel` 清掉单次 cancel（quit 保留），切轮（`advance_epoch`）时计数清零，旧轮 quit 结转为 `prev_quit`，旧轮单次 cancel 作废。
 - 消费点：渲染/接收循环（`recv_timeout` 短轮询，超时即查；**成功收到事件也先查再处理**）、工具等待循环（触发进程组升级终止；发现 quit 只终止进程组并**返回“quit 已请求”给 agent loop**，由 agent loop 收尾）、agent loop（按占位规则补齐当前及剩余调用后回 REPL 或统一退出程序）。工具执行/清理期间由当前轮信号记录承接第二次 Ctrl-C。
 - 流线程取消：主线程 drop Receiver 并置位取消标志（`Arc<AtomicBool>`）→ worker 在读取循环中每次 `read` 返回后、以及每次 `send` 前轮询它，立即退出并静默返回（主线程已放弃接收）。读超时是 socket 级的 `timeout_read`：ureq 只有一个旋钮且同样作用于读取响应头，所以取空闲上限 120s，不用短超时轮询——上游“思考”数秒才回头是常态。取消后若连接完全无数据，worker 最多滞留到该读超时；因此取消的及时性以“下一块数据到达”为界。channel 为无界 `mpsc`：无界使发送永不阻塞，配合 drop-Receiver 早退语义最简单。
 - 工具执行与进程组终止：`bash` 用 `setsid` 建进程组，stdout/stderr 指向同一个 pipe，只起一个 drain 线程。输出按到达顺序捕获，只保留末尾 50,000 个 Unicode 字符；UTF-8 跨 read 边界由 pending 字节处理，非法字节按替换字符计数，`omitted_chars` 记录丢弃字符数。**主线程是唯一 reaper**：`waitpid` 只由主线程执行，退出状态存入共享标志；drain 线程轮询共享退出标志，观察到退出后进入 500ms 有界收尾，防止后台进程持续写入拖住返回。终止升级以进程组为准：SIGTERM 发 pgid，主线程轮询进程组是否清空，组内进程全部退出即返回；最多 2s 后对仍有成员的 pgid 发 SIGKILL，再回收 bash。父进程在 spawn 后立即释放 pipe 写端副本，进程组全部退出时 drain 线程立即得到 EOF；后台进程仍持有 pipe 时按 500ms 有界收尾返回。`read` / `write` / `edit` 在主线程同步执行；`edit` 每成功应用一个 edit 就写回磁盘，后续失败不回退。
