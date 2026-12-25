@@ -35,7 +35,7 @@ impl ProviderAdapter for OpenAiChatAdapter {
         let messages: Vec<Value> = hist
             .iter()
             .map(|m| match m {
-                Msg::System(text) | Msg::Summary(text) => {
+                Msg::System { text, .. } | Msg::Summary(text) => {
                     json!({ "role": "system", "content": text })
                 }
                 Msg::User(text) => json!({ "role": "user", "content": text }),
@@ -285,7 +285,7 @@ mod tests {
             thinking: Default::default(),
         };
         let hist = vec![
-            Msg::System("s".into()),
+            Msg::system("s"),
             Msg::User("u".into()),
             Msg::Assistant(AssistantMsg {
                 text: Some("t".into()),
@@ -313,6 +313,32 @@ mod tests {
             "command"
         );
         assert_eq!(body["stream_options"]["include_usage"], true);
+    }
+
+    #[test]
+    fn body_keeps_multiple_system_messages_and_drops_hint() {
+        let a = OpenAiChatAdapter::new(compat(false));
+        let model = Model {
+            api_model: None,
+            context_window: 1,
+            thinking_default: None,
+            thinking: Default::default(),
+        };
+        let hist = vec![
+            Msg::system_with_hint("s1", "hint"),
+            Msg::system("s2"),
+            Msg::User("u".into()),
+            Msg::system("mid"),
+        ];
+        let body = a.build_body(&hist, &model, "p/m", None, &[]);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[0]["content"], "s1");
+        assert!(messages[0].get("hint").is_none());
+        assert_eq!(messages[1]["content"], "s2");
+        assert_eq!(messages[2]["role"], "user");
+        assert_eq!(messages[3]["content"], "mid");
     }
 
     #[test]

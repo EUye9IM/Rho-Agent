@@ -1,6 +1,6 @@
 //! read 工具：全文文本校验、按行读取、行号与双上限截断。
 
-use super::{display_path, resolve_path, truncate_chars, Tool, ToolContext, ToolResult, ToolSpec};
+use super::{display_path, resolve_path, Tool, ToolContext, ToolResult, ToolSpec};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fs;
@@ -48,7 +48,7 @@ impl Tool for ReadTool {
     fn summary(&self, args: &Value) -> String {
         args.get("path")
             .and_then(Value::as_str)
-            .map(|s| truncate_chars(s, 200))
+            .map(str::to_string)
             .unwrap_or_else(|| "…".to_string())
     }
 

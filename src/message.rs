@@ -15,10 +15,84 @@ pub enum ToolStatus {
     Interrupted,
 }
 
+impl Msg {
+    pub fn system(text: impl Into<String>) -> Self {
+        Self::System {
+            text: text.into(),
+            hint: None,
+        }
+    }
+
+    pub fn system_with_hint(text: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self::System {
+            text: text.into(),
+            hint: Some(hint.into()),
+        }
+    }
+}
+
+/// 兼容旧会话文件里 `{"System":"..."}` 的写法；新格式带 `text` / `hint`。
+#[derive(Deserialize)]
+enum WireMsg {
+    System(SystemPayload),
+    Summary(String),
+    User(String),
+    Assistant(AssistantMsg),
+    Tool {
+        tool_call_id: String,
+        name: String,
+        content: String,
+        display: Option<String>,
+        status: ToolStatus,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SystemPayload {
+    Legacy(String),
+    Full {
+        text: String,
+        #[serde(default)]
+        hint: Option<String>,
+    },
+}
+
+impl From<WireMsg> for Msg {
+    fn from(msg: WireMsg) -> Self {
+        match msg {
+            WireMsg::System(SystemPayload::Legacy(text)) => Msg::System { text, hint: None },
+            WireMsg::System(SystemPayload::Full { text, hint }) => Msg::System { text, hint },
+            WireMsg::Summary(text) => Msg::Summary(text),
+            WireMsg::User(text) => Msg::User(text),
+            WireMsg::Assistant(msg) => Msg::Assistant(msg),
+            WireMsg::Tool {
+                tool_call_id,
+                name,
+                content,
+                display,
+                status,
+            } => Msg::Tool {
+                tool_call_id,
+                name,
+                content,
+                display,
+                status,
+            },
+        }
+    }
+}
+
 /// 与协议解耦的消息模型（适配层负责映射）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "WireMsg")]
 pub enum Msg {
-    System(String),
+    System {
+        text: String,
+        /// 插入时的界面提示；`None` 表示不展示。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hint: Option<String>,
+    },
     /// 压缩产生的检查点：位于 system 之后（适配层映射为 system 消息）。
     Summary(String),
     User(String),

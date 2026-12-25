@@ -10,7 +10,7 @@ max_tool_steps = 100
 # dns = ["https://223.5.5.5/dns-query"]       # 阿里 DoH，中国大陆可用
 
 [prompt]
-# 基础 system prompt；省略则请求不含 system 消息。
+# 基础 system prompt；省略则不添加配置提供的 system 消息（AGENTS.md 仍可单独加入）。
 system = """
 你是 rho，一个运行在用户本机的 AI agent，可以通过工具读写文件、执行命令并完成用户交代的任务。
 项目归档在 GitHub：https://github.com/EUye9IM/Rho-Agent。

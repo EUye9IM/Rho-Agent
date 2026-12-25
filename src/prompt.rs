@@ -1,17 +1,18 @@
-//! 模型可见的会话消息。system 由创建或 `/clear` 播种；压缩由 `chat` 负责，
-//! 直接改写 system 之后的消息。这里不负责发请求、渲染或落盘。
+//! 模型可见的会话消息。启动种子（配置 system、项目说明）与 `/clear` 重新播种；
+//! 压缩由 `chat` 负责，保留前导 system 块并改写其余消息。
+//! 这里不负责发请求、渲染或落盘。
 
 use crate::message::Msg;
 
-/// 会话消息容器。第一条通常是 `Msg::System`；`/clear` 会按当前配置重新播种。
+/// 会话消息容器。开头是零条或多条 `Msg::System`；`/clear` 用种子重建。
 pub struct PromptContext {
     pub(crate) messages: Vec<Msg>,
 }
 
 impl PromptContext {
-    pub fn new(system: Option<&str>) -> Self {
+    pub fn new(seed: &[Msg]) -> Self {
         Self {
-            messages: seeded(system),
+            messages: seed.to_vec(),
         }
     }
 
@@ -23,16 +24,10 @@ impl PromptContext {
         &self.messages
     }
 
-    /// `/clear`：只保留按当前配置重新播种的 system 消息。
-    pub fn reset(&mut self, system: Option<&str>) {
-        self.messages = seeded(system);
+    /// `/clear`：只保留传入的启动种子（通常是配置 system 与已加载的项目说明）。
+    pub fn reset(&mut self, seed: &[Msg]) {
+        self.messages = seed.to_vec();
     }
-}
-
-fn seeded(system: Option<&str>) -> Vec<Msg> {
-    system
-        .map(|text| vec![Msg::System(text.to_string())])
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -40,17 +35,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_seeds_the_system_message() {
-        let context = PromptContext::new(Some("sys"));
-        assert!(matches!(context.messages(), [Msg::System(s)] if s == "sys"));
+    fn new_seeds_all_system_messages_in_order() {
+        let seed = vec![Msg::system("sys1"), Msg::system("sys2")];
+        let context = PromptContext::new(&seed);
+        assert!(matches!(
+            context.messages(),
+            [Msg::System { text: a, .. }, Msg::System { text: b, .. }] if a == "sys1" && b == "sys2"
+        ));
+    }
+
+    #[test]
+    fn new_with_empty_seed_has_no_messages() {
+        let context = PromptContext::new(&[]);
+        assert!(context.messages().is_empty());
     }
 
     #[test]
     fn reset_replaces_history_and_reseeds_system() {
         let mut context = PromptContext::from_messages(vec![Msg::User("hi".into())]);
-        context.reset(Some("new"));
-        assert!(matches!(context.messages(), [Msg::System(s)] if s == "new"));
-        context.reset(None);
+        let seed = vec![Msg::system_with_hint("new", "hint")];
+        context.reset(&seed);
+        assert!(matches!(
+            context.messages(),
+            [Msg::System { text, hint: Some(hint) }] if text == "new" && hint == "hint"
+        ));
+        context.reset(&[]);
         assert!(context.messages().is_empty());
     }
 

@@ -1,6 +1,6 @@
 //! write 工具：仅新建文件、自动创建父目录、拒绝 NUL、直接写入。
 
-use super::{display_path, resolve_path, truncate_chars, Tool, ToolContext, ToolResult, ToolSpec};
+use super::{display_path, resolve_path, Tool, ToolContext, ToolResult, ToolSpec};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fs;
@@ -36,7 +36,7 @@ impl Tool for WriteTool {
     fn summary(&self, args: &Value) -> String {
         args.get("path")
             .and_then(Value::as_str)
-            .map(|s| truncate_chars(s, 200))
+            .map(str::to_string)
             .unwrap_or_else(|| "…".to_string())
     }
 

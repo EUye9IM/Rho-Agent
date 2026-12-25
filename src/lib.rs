@@ -6,6 +6,7 @@
 //! chat → prompt → message，chat → tools → term，chat → store → message；
 //! ui → completion/render → text，render → markdown；context → text；config 被所有层读，不反向依赖。
 
+pub mod agents;
 pub mod chat;
 pub mod commands;
 pub mod completion;

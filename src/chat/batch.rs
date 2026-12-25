@@ -5,7 +5,6 @@ use super::{emit, Session, ToolCall};
 use crate::message::Msg;
 use crate::render::RenderEvent;
 use crate::term::{Cancel, SignalState};
-use crate::text::truncate_chars;
 use crate::tools::{ToolContext, ToolRegistry, ToolResult, ToolStatus};
 use crate::ui::Ui;
 use serde_json::Value;
@@ -237,7 +236,7 @@ fn emit_tool_call(ui: &mut dyn Ui, name: &str, summary: &str) {
         ui,
         RenderEvent::ToolCall {
             name: name.to_string(),
-            summary: truncate_chars(summary, 200),
+            summary: summary.to_string(),
         },
     );
 }

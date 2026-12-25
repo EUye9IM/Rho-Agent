@@ -18,7 +18,7 @@ use crate::provider::{self, ProviderAdapter, StreamEvent};
 use crate::render::{self, RenderEvent};
 use crate::store;
 use crate::term::Cancel;
-use crate::tools::{truncate_chars, ToolRegistry};
+use crate::tools::ToolRegistry;
 use crate::ui::Ui;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -81,6 +81,8 @@ pub struct Session {
     tools: ToolRegistry,
     /// rho 启动目录，用于解析工具的相对路径。
     cwd: PathBuf,
+    /// 启动种子：配置 system 与启动期注入的 system 消息；`/clear` 按此重建。
+    seed: Vec<Msg>,
     /// 模型可见的会话消息；只由 agent loop 写入，对外只读。
     context: PromptContext,
     /// 最近一次回合最后一次成功请求的用量；提示符前的状态行使用。
@@ -113,9 +115,15 @@ pub enum TurnEnd {
 
 impl Session {
     /// thinking 已在 main 层校验并写入 selection.thinking（resolve_thinking，非法 exit 2）。
-    /// context 以 cfg.prompt.system 播种（Msg::System；省略则不含 system 消息）。
+    /// context 以 cfg.prompt.system 播种（Msg::System；省略则不含配置提供的 system 消息）。
     pub fn new(cfg: Config, selection: Selection, adapter: Arc<dyn ProviderAdapter>) -> Self {
-        let context = PromptContext::new(cfg.prompt.system.as_deref());
+        let seed = cfg
+            .prompt
+            .system
+            .as_deref()
+            .map(|text| vec![Msg::system(text)])
+            .unwrap_or_default();
+        let context = PromptContext::new(&seed);
         Self {
             cfg,
             selection,
@@ -123,6 +131,7 @@ impl Session {
             launcher: Arc::new(WorkerLauncher),
             tools: ToolRegistry::builtin(),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            seed,
             context,
             last_usage: None,
             store: None,
@@ -143,6 +152,38 @@ impl Session {
     /// 当前选择：供应商、模型与思考档位（命令层与补全快照读取）。
     pub fn selection(&self) -> &Selection {
         &self.selection
+    }
+
+    /// 启动期追加一条基线 system 消息：立即进入当前上下文，并在 `/clear` 时重新播种。
+    /// 只在构造会话后、恢复历史前调用；`hint` 只在插入时展示给用户。
+    pub fn with_seed_system(mut self, text: impl Into<String>, hint: Option<String>) -> Self {
+        let msg = Msg::System {
+            text: text.into(),
+            hint,
+        };
+        self.seed.push(msg.clone());
+        self.context.messages.push(msg);
+        self
+    }
+
+    /// 在界面展示启动种子里所有带 hint 的 system 消息（新会话启动时调用一次）。
+    pub fn announce_seed_hints(&self, ui: &mut dyn Ui) {
+        emit_system_hints(ui, &self.seed);
+    }
+
+    /// 追加一条运行时 system 消息（不进入 `/clear` 的播种）；有 hint 时立即展示。
+    pub fn append_system(
+        &mut self,
+        ui: &mut dyn Ui,
+        text: impl Into<String>,
+        hint: Option<String>,
+    ) {
+        let msg = Msg::System {
+            text: text.into(),
+            hint,
+        };
+        emit_system_hints(ui, std::slice::from_ref(&msg));
+        self.context.messages.push(msg);
     }
 
     /// 测试注入边界：替换流式请求启动器（生产为每轮起 worker 线程的 `WorkerLauncher`）。
@@ -173,12 +214,16 @@ impl Session {
     }
 
     /// 把历史重放到终端：`-c` 恢复后进 REPL 之前调用。
-    /// `Msg::System` 不重放（原会话启动时也没有显示过），其余按原顺序交给渲染器，
-    /// 与当时的屏幕输出走同一条路径。
+    /// `Msg::System` 正文不重放，带 `hint` 的项输出 `SystemHint`；其余按原顺序交给
+    /// 渲染器，与当时的屏幕输出走同一条路径。
     pub fn replay(&self, ui: &mut dyn Ui) {
         for msg in self.context.messages() {
             match msg {
-                Msg::System(_) => {}
+                Msg::System { hint, .. } => {
+                    if let Some(hint) = hint {
+                        emit(ui, RenderEvent::SystemHint(hint.clone()));
+                    }
+                }
                 Msg::Summary(text) => emit(ui, RenderEvent::Summary(text.clone())),
                 Msg::User(text) => emit(ui, RenderEvent::UserInput(text.clone())),
                 Msg::Assistant(msg) => {
@@ -217,15 +262,14 @@ impl Session {
 
     /// 重放工具调用行的摘要：与实时路径同规则（解析参数后交给工具，失败则用原始参数）。
     fn call_summary(&self, call: &ToolCall) -> String {
-        let summary = match serde_json::from_str::<Value>(&call.arguments) {
+        match serde_json::from_str::<Value>(&call.arguments) {
             Ok(args) => self
                 .tools
                 .get(&call.name)
                 .map(|tool| tool.summary(&args))
                 .unwrap_or_else(|| args.to_string()),
             Err(_) => call.arguments.clone(),
-        };
-        truncate_chars(&summary, 200)
+        }
     }
 
     /// 写一次全量快照。写盘失败不影响对话：同一进程内只提示一次。
@@ -245,14 +289,15 @@ impl Session {
         }
     }
 
-    /// `/clear`：历史重置为仅含 system 消息（播种语义同 new），并立即落盘。
+    /// `/clear`：历史重置为启动种子（配置 system 与启动期注入的 system），并立即落盘。
     pub fn clear(&mut self, ui: &mut dyn Ui) {
-        self.context.reset(self.cfg.prompt.system.as_deref());
+        self.context.reset(&self.seed);
+        emit_system_hints(ui, &self.seed);
         self.last_usage = None;
         self.save(ui);
     }
 
-    /// `/compact`：把 system 之后的全部消息换成一条 `Msg::Summary`。
+    /// `/compact`：保留前导 system 块，把其余消息换成一条 `Msg::Summary`。
     ///
     /// 请求使用当前历史原样 + 末尾一条 user 指令，不裁剪消息；这样压缩请求与
     /// 之前的请求共享完整前缀，可命中上游缓存。摘要正文原样使用；
@@ -364,4 +409,15 @@ impl Session {
 /// 渲染事件转发（agent loop → ui.print）。
 fn emit(ui: &mut dyn Ui, ev: RenderEvent) {
     ui.print(&ev);
+}
+
+fn emit_system_hints(ui: &mut dyn Ui, messages: &[Msg]) {
+    for msg in messages {
+        if let Msg::System {
+            hint: Some(hint), ..
+        } = msg
+        {
+            emit(ui, RenderEvent::SystemHint(hint.clone()));
+        }
+    }
 }

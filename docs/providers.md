@@ -31,7 +31,7 @@ rho 通过 `protocol` 声明协议族：`openai_chat`（Chat Completions，`/cha
 | 字段 | 取值 |
 |---|---|
 | `model` | `Model.api_model`，未设置时取模型 id 中第一个 `/` 之后的部分 |
-| `messages` | 历史原样映射：`system` / `user` / `assistant` / `tool`；assistant 的 `content` 在纯工具调用时为 `null`，`tool_calls` 用 `id` + `type: "function"`；`Msg::Summary`（`/compact` 的检查点）映射为 `system` |
+| `messages` | 历史原样映射：`system` / `user` / `assistant` / `tool`；多条 `Msg::System` 按历史顺序映射为多条 `system` 消息（`hint` 不发送）；assistant 的 `content` 在纯工具调用时为 `null`，`tool_calls` 用 `id` + `type: "function"`；`Msg::Summary`（`/compact` 的检查点）映射为 `system` |
 | `stream` | 恒为 `true` |
 | `tools` | 内置四个工具的 `ToolSpec` 映射为 `function` 数组，每个请求都带 |
 | `stream_options.include_usage` | 恒为 `true` |
@@ -150,6 +150,8 @@ max  = { thinking = { type = "enabled" }, reasoning_effort = "max" }
 ## Responses 协议
 
 `openai_responses` 把历史映射为 `input` items：用户/助手文本为 message item，工具调用为
-`function_call`（`call_id` 配对 `function_call_output`），系统提示写入顶层 `instructions`。流式事件以 `response.completed` / `response.incomplete` /
+`function_call`（`call_id` 配对 `function_call_output`）。开头的连续 system 块与
+`Msg::Summary` 按顺序拼进顶层 `instructions`；对话中途追加的 system 消息按原位置写成
+`input` 里的 `{"role":"system","content":...}`，保留时间顺序。流式事件以 `response.completed` / `response.incomplete` /
 `response.failed` 结束，不发送 `data: [DONE]`；rho 在适配器里按事件类型判定终态，用量取
 `response.completed` 里的 `usage`。

@@ -805,7 +805,7 @@ fn compact_keeps_system_at_the_front() {
     // 压缩后：原 system + 摘要。
     let history = session.history();
     assert_eq!(history.len(), 2);
-    assert!(matches!(&history[0], Msg::System(s) if s == "SYS"));
+    assert!(matches!(&history[0], Msg::System { text, .. } if text == "SYS"));
     assert!(matches!(&history[1], Msg::Summary(s) if s == "CHECKPOINT"));
 }
 
@@ -817,7 +817,7 @@ fn compact_sends_long_history_untrimmed() {
     let long_text = "a".repeat(5_000);
     let long_tool = "t".repeat(5_000);
     session.replace_history(vec![
-        Msg::System("SYS".into()),
+        Msg::system("SYS"),
         Msg::User("u1".into()),
         Msg::Assistant(AssistantMsg {
             text: Some(long_text.clone()),
@@ -990,7 +990,7 @@ fn turn_persists_history_after_tool_batch() {
 fn restored_history_is_sent_with_next_request() {
     let path = temp_store();
     let restored = vec![
-        Msg::System("旧系统提示".into()),
+        Msg::system("旧系统提示"),
         Msg::User("之前的问题".into()),
         Msg::Assistant(AssistantMsg {
             text: Some("之前的回答".into()),
@@ -1030,7 +1030,7 @@ fn restored_history_is_sent_with_next_request() {
 fn restored_history_is_replayed_to_the_screen() {
     let mut session = session();
     session.replace_history(vec![
-        Msg::System("sys".into()),
+        Msg::system_with_hint("sys", "已加载 AGENTS.md"),
         Msg::User("q1".into()),
         Msg::Assistant(AssistantMsg {
             text: Some("a1".into()),
@@ -1051,18 +1051,21 @@ fn restored_history_is_replayed_to_the_screen() {
     session.replay(&mut ui);
 
     let events = &ui.rendered;
-    assert!(matches!(&events[0], rho::render::RenderEvent::UserInput(s) if s == "q1"));
-    assert!(matches!(&events[1], rho::render::RenderEvent::ReasoningDelta(s) if s == "r1"));
-    assert!(matches!(&events[2], rho::render::RenderEvent::TextDelta(s) if s == "a1"));
     assert!(
-        matches!(&events[3], rho::render::RenderEvent::ToolCall { name, .. } if name == "bash")
+        matches!(&events[0], rho::render::RenderEvent::SystemHint(s) if s == "已加载 AGENTS.md")
+    );
+    assert!(matches!(&events[1], rho::render::RenderEvent::UserInput(s) if s == "q1"));
+    assert!(matches!(&events[2], rho::render::RenderEvent::ReasoningDelta(s) if s == "r1"));
+    assert!(matches!(&events[3], rho::render::RenderEvent::TextDelta(s) if s == "a1"));
+    assert!(
+        matches!(&events[4], rho::render::RenderEvent::ToolCall { name, .. } if name == "bash")
     );
     assert!(matches!(
-        &events[4],
+        &events[5],
         rho::render::RenderEvent::ToolResult { status: ToolStatus::Failure, display: Some(t), .. } if t == "out"
     ));
-    assert!(matches!(&events[5], rho::render::RenderEvent::Summary(s) if s == "旧摘要"));
-    assert_eq!(events.len(), 6, "system 消息不重放");
+    assert!(matches!(&events[6], rho::render::RenderEvent::Summary(s) if s == "旧摘要"));
+    assert_eq!(events.len(), 7, "system 正文不重放，只重放 hint");
 }
 
 #[test]
@@ -1078,4 +1081,102 @@ fn clear_writes_snapshot_without_history() {
     let _ = std::fs::remove_file(&path);
     assert!(saved.is_empty(), "测试配置没有 prompt.system");
     assert!(session.history().is_empty());
+}
+
+#[test]
+fn compact_keeps_all_leading_system_messages() {
+    let launcher =
+        RecordingLauncher::new(vec![vec![text_final("a1")], vec![text_final("CHECKPOINT")]]);
+    let mut session =
+        session_with("[prompt]\nsystem = \"SYS\"").with_seed_system("DOC", Some("已加载".into()));
+    session = session.with_launcher(Arc::new(launcher.clone()));
+    let cancel = Cancel::new();
+    let mut ui = ScriptedUi::new(vec![]);
+    fill_turns(&mut session, &mut ui, &cancel, 1);
+
+    session.compact(&mut ui, &cancel).unwrap();
+
+    let bodies = launcher.bodies();
+    let messages = bodies[1]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[0]["content"], "SYS");
+    assert_eq!(messages[1]["role"], "system");
+    assert_eq!(messages[1]["content"], "DOC");
+
+    let history = session.history();
+    assert_eq!(history.len(), 3);
+    assert!(matches!(&history[0], Msg::System { text, .. } if text == "SYS"));
+    assert!(matches!(&history[1], Msg::System { text, .. } if text == "DOC"));
+    assert!(matches!(&history[2], Msg::Summary(s) if s == "CHECKPOINT"));
+}
+
+#[test]
+fn system_hints_show_on_insert_and_clear_reseeds_baseline_only() {
+    let mut session = session().with_seed_system("DOC", Some("已加载 AGENTS.md".into()));
+    let cancel = Cancel::new();
+    let mut ui = ScriptedUi::new(vec![]);
+
+    session.announce_seed_hints(&mut ui);
+    assert!(matches!(
+        ui.rendered.last(),
+        Some(rho::render::RenderEvent::SystemHint(h)) if h == "已加载 AGENTS.md"
+    ));
+
+    ui.rendered.clear();
+    session.append_system(&mut ui, "现在是 12:00", Some("时间提示".into()));
+    assert!(matches!(
+        ui.rendered.last(),
+        Some(rho::render::RenderEvent::SystemHint(h)) if h == "时间提示"
+    ));
+    assert_eq!(session.history().len(), 2);
+
+    ui.rendered.clear();
+    session.clear(&mut ui);
+    assert!(matches!(
+        ui.rendered.last(),
+        Some(rho::render::RenderEvent::SystemHint(h)) if h == "已加载 AGENTS.md"
+    ));
+    assert_eq!(session.history().len(), 1);
+    assert!(matches!(
+        &session.history()[0],
+        Msg::System { text, hint: Some(h) } if text == "DOC" && h == "已加载 AGENTS.md"
+    ));
+
+    // 运行时追加不影响下一轮；重新加入也没关系，只是确认 /clear 不保留它。
+    session.append_system(&mut ui, "临时", None);
+    session.clear(&mut ui);
+    assert_eq!(session.history().len(), 1);
+    let _ = cancel;
+}
+
+#[test]
+fn tool_call_summary_is_not_truncated() {
+    let long_command = format!("echo {}", "x".repeat(400));
+    let args = json!({ "command": long_command }).to_string();
+    let mut session = session();
+    session = session.with_launcher(Arc::new(ScriptedLauncher::new(vec![
+        vec![StreamEvent::Final(Box::new(assistant_with_calls(vec![
+            call("c1", "bash", &args),
+        ])))],
+        vec![text_final("done")],
+    ])));
+    session = session.with_tools(registry_with(PresetTool {
+        output: "hi".into(),
+    }));
+    let mut ui = ScriptedUi::new(vec![]);
+    let cancel = Cancel::new();
+
+    session.turn(&mut ui, &cancel, "go").unwrap();
+
+    let summary = ui
+        .rendered
+        .iter()
+        .find_map(|e| match e {
+            rho::render::RenderEvent::ToolCall { summary, .. } => Some(summary),
+            _ => None,
+        })
+        .expect("tool call event");
+    assert_eq!(summary, &args);
+    assert!(summary.contains(&long_command));
+    assert!(!summary.contains('…'));
 }

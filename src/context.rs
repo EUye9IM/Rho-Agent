@@ -1,8 +1,8 @@
 //! 上下文压缩：切点规划与内置摘要指令。
 //!
-//! 压缩由 `/compact` 手动触发：system 之后的消息全部换成一条 `Msg::Summary`。
-//! 发给模型的请求是当前历史原样 + 末尾一条 user 指令，不做裁剪；历史只在摘要
-//! 成功返回后才改写。
+//! 压缩由 `/compact` 手动触发：保留开头的连续 system 块，其余消息换成一条
+//! `Msg::Summary`。发给模型的请求是当前历史原样 + 末尾一条 user 指令，不做裁剪；
+//! 历史只在摘要成功返回后才改写。
 
 use crate::message::Msg;
 
@@ -43,10 +43,10 @@ pub const DEFAULT_COMPACT_PROMPT: &str = r#"你现在作为这个 AI 编程助�
 - 只输出检查点文本：不要调用任何工具或采取任何其他操作。
 - 如果上面已经包含一个先前的检查点（上一轮的压缩摘要，以系统消息给出），不要逐字照搬：保留仍然成立的事实，丢弃过时信息，把较新的信息合并进同一结构下的单一汇总摘要。"#;
 
-/// 一次压缩的切点：system 之后的消息全部换成一条摘要。
+/// 一次压缩的切点：前导 system 块之后的消息全部换成一条摘要。
 #[derive(Debug)]
 pub struct Plan {
-    /// 被替换区间的起点（system 之后）。
+    /// 被替换区间的起点（前导 system 块之后）。
     pub start: usize,
     /// 被替换区间的终点（不含），即历史末尾。
     pub end: usize,
@@ -59,13 +59,14 @@ impl Plan {
     }
 }
 
-/// 规划一次压缩：system 之后至少有一条用户消息时，全部换成摘要。
-/// 切点不碰 `Msg::System`；`Assistant(tool_calls)` 与 `Tool` 的配对随整段一起替换。
+/// 规划一次压缩：前导 system 块之后至少有一条用户消息时，全部换成摘要。
+/// 只保留开头连续的 `Msg::System`，中途追加的 system 消息随其余历史一起被替换；
+/// `Assistant(tool_calls)` 与 `Tool` 的配对随整段一起替换。
 pub fn plan(history: &[Msg]) -> Option<Plan> {
-    let start = match history.first() {
-        Some(Msg::System(_)) => 1,
-        _ => 0,
-    };
+    let start = history
+        .iter()
+        .take_while(|msg| matches!(msg, Msg::System { .. }))
+        .count();
     let end = history.len();
     if end <= start || !history[start..].iter().any(|m| matches!(m, Msg::User(_))) {
         return None;
@@ -87,7 +88,7 @@ pub fn estimate_text(text: &str) -> u64 {
 
 fn message_tokens(msg: &Msg) -> u64 {
     4 + match msg {
-        Msg::System(text) | Msg::User(text) | Msg::Summary(text) => text_tokens(text),
+        Msg::System { text, .. } | Msg::User(text) | Msg::Summary(text) => text_tokens(text),
         Msg::Assistant(assistant) => {
             assistant.text.as_deref().map_or(0, text_tokens)
                 + assistant.reasoning.as_deref().map_or(0, text_tokens)
@@ -133,12 +134,34 @@ mod tests {
 
     /// 5 轮：每轮 User + Assistant。
     fn five_turns() -> Vec<Msg> {
-        let mut history = vec![Msg::System("sys".into())];
+        let mut history = vec![Msg::system("sys")];
         for i in 1..=5 {
             history.push(user(&format!("u{i}")));
             history.push(assistant(&format!("a{i}")));
         }
         history
+    }
+
+    #[test]
+    fn plan_keeps_all_leading_system_messages() {
+        let mut history = five_turns();
+        history.insert(1, Msg::system_with_hint("doc", "hint"));
+        let plan = plan(&history).unwrap();
+        assert_eq!(plan.start, 2);
+        assert_eq!(plan.end, 12);
+    }
+
+    #[test]
+    fn plan_compacts_mid_history_system_messages() {
+        let history = vec![
+            Msg::system("sys"),
+            user("u1"),
+            Msg::system("time"),
+            assistant("a1"),
+        ];
+        let plan = plan(&history).unwrap();
+        assert_eq!(plan.start, 1);
+        assert_eq!(plan.end, 4);
     }
 
     #[test]
@@ -163,17 +186,17 @@ mod tests {
     #[test]
     fn plan_needs_a_user_message_after_system() {
         assert!(plan(&[]).is_none());
-        assert!(plan(&[Msg::System("sys".into())]).is_none());
-        assert!(plan(&[Msg::System("sys".into()), Msg::Summary("old".into())]).is_none());
+        assert!(plan(&[Msg::system("sys")]).is_none());
+        assert!(plan(&[Msg::system("sys"), Msg::Summary("old".into())]).is_none());
 
-        let history = vec![Msg::System("sys".into()), user("u1"), assistant("a1")];
+        let history = vec![Msg::system("sys"), user("u1"), assistant("a1")];
         assert!(plan(&history).is_some());
     }
 
     #[test]
     fn plan_replaces_a_previous_summary_with_new_turns() {
         let history = vec![
-            Msg::System("sys".into()),
+            Msg::system("sys"),
             Msg::Summary("old".into()),
             user("u1"),
             assistant("a1"),

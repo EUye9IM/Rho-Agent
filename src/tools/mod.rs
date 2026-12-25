@@ -94,9 +94,9 @@ pub trait Tool: Send + Sync {
     fn invoke(&self, args: Value, ctx: &ToolContext<'_>) -> ToolResult;
 
     /// 调用行摘要；默认展示紧凑 JSON，具体工具可覆盖成更易读的字段。
+    /// 摘要完整展示，不做长度截断。
     fn summary(&self, args: &Value) -> String {
-        let text = serde_json::to_string(args).unwrap_or_else(|_| "…".to_string());
-        truncate_chars(&text, 200)
+        serde_json::to_string(args).unwrap_or_else(|_| "…".to_string())
     }
 }
 

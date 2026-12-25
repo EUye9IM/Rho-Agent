@@ -39,7 +39,16 @@ impl ProviderAdapter for OpenAiResponsesAdapter {
 
         for msg in hist {
             match msg {
-                Msg::System(text) | Msg::Summary(text) => instructions.push(text),
+                // 开头的 system 块进入顶层 instructions；对话中途追加的 system
+                // 必须留在 input 原位置，否则时间顺序会被抬到最前面。
+                Msg::System { text, .. } => {
+                    if input.is_empty() {
+                        instructions.push(text);
+                    } else {
+                        input.push(json!({ "role": "system", "content": text }));
+                    }
+                }
+                Msg::Summary(text) => instructions.push(text),
                 Msg::User(text) => input.push(json!({ "role": "user", "content": text })),
                 Msg::Assistant(a) => {
                     if let Some(text) = &a.text {
@@ -411,7 +420,7 @@ mod tests {
     fn body_maps_history_and_thinking() {
         let a = OpenAiResponsesAdapter::new();
         let hist = vec![
-            Msg::System("s".into()),
+            Msg::system("s"),
             Msg::User("u".into()),
             Msg::Assistant(AssistantMsg {
                 text: Some("t".into()),
@@ -444,6 +453,30 @@ mod tests {
         assert_eq!(body["input"][2]["call_id"], "call_1");
         assert_eq!(body["input"][3]["type"], "function_call_output");
         assert_eq!(body["tools"][0]["name"], "bash");
+    }
+
+    #[test]
+    fn body_keeps_mid_history_system_in_input_order() {
+        let a = OpenAiResponsesAdapter::new();
+        let hist = vec![
+            Msg::system_with_hint("s1", "hint ignored"),
+            Msg::system("s2"),
+            Msg::User("u".into()),
+            Msg::system("mid"),
+            Msg::Assistant(AssistantMsg {
+                text: Some("t".into()),
+                reasoning: None,
+                tool_calls: vec![],
+            }),
+        ];
+        let body = a.build_body(&hist, &model(), "p/m", None, &[]);
+        assert_eq!(body["instructions"], "s1\n\ns2");
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 3);
+        assert_eq!(input[0]["role"], "user");
+        assert_eq!(input[1]["role"], "system");
+        assert_eq!(input[1]["content"], "mid");
+        assert_eq!(input[2]["role"], "assistant");
     }
 
     #[test]

@@ -32,6 +32,8 @@ pub enum RenderEvent {
     UserInput(String),
     /// 历史回放：`/compact` 产出的上下文摘要（暗淡标记行 + 正文）。
     Summary(String),
+    /// 插入或重放 system 消息时的界面提示（暗淡单行）。
+    SystemHint(String),
     /// 界面文本（命令输出、会话提示）：原样写出，不经过 markdown 渲染。
     Notice(String),
     /// 错误展示（轮内错误，回 REPL）
@@ -272,6 +274,11 @@ impl Renderer {
                 self.ensure_line_start(&mut out.stdout);
                 out.stdout.push_str(&dim(SUMMARY_MARKER));
                 out.stdout.push('\n');
+                out.stdout.push_str(&dim(text));
+                out.stdout.push('\n');
+            }
+            RenderEvent::SystemHint(text) => {
+                self.ensure_line_start(&mut out.stdout);
                 out.stdout.push_str(&dim(text));
                 out.stdout.push('\n');
             }
@@ -676,5 +683,11 @@ mod tests {
         let mut r = Renderer::new();
         r.event(&RenderEvent::TextDelta("hi".into()));
         assert_eq!(r.reset(), "");
+    }
+    #[test]
+    fn system_hint_is_dim_single_line() {
+        let mut r = Renderer::new();
+        let out = r.event(&RenderEvent::SystemHint("已加载".into()));
+        assert_eq!(stdout(&out), "\x1b[2m已加载\x1b[0m\n");
     }
 }

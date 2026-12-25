@@ -17,11 +17,12 @@ Implementation: [docs/architecture.md](docs/architecture.md).
 - **Small by design** — one crate, one binary, blocking I/O + threads; `strip` + LTO + `panic = "abort"` in release.
 - **Config-driven providers** — providers, models and thinking levels are declared as data. `openai_chat` and `openai_responses` are both supported; switching protocol is configuration only.
 - **Markdown in the terminal** — assistant text and reasoning both render inline bold, italic, strikethrough, inline code and links as ANSI, plus headings, lists, blockquotes, fenced code blocks and rules. Tables are buffered until the block ends and then rendered with aligned columns (CJK-aware widths, left/center/right from the delimiter row); images and HTML pass through as plain text. Output stays append-only: only the part of a line whose markers are closed is written, so nothing is ever redrawn. Command output and session notices are written verbatim.
-- **Streaming with visible reasoning** — text streams as it arrives; the prompt and input are colored; tool calls have their own color, with successful results green, failures red, and interruptions yellow; `reasoning_content` is rendered dimmed and is sent back with history only when the provider sets `compat.echo_reasoning = true` (the built-in DeepSeek config enables it, because DeepSeek asks for reasoning content to be returned alongside tool-enabled requests).
+- **Streaming with visible reasoning** — text streams as it arrives; the prompt and input are colored; tool calls have their own color, with the full call summary shown without truncation, successful results green, failures red, and interruptions yellow; `reasoning_content` is rendered dimmed and is sent back with history only when the provider sets `compat.echo_reasoning = true` (the built-in DeepSeek config enables it, because DeepSeek asks for reasoning content to be returned alongside tool-enabled requests).
 - **Built-in tools** — `bash` runs in the foreground as `bash -c <command>` with a fresh shell, a per-call timeout, and process-group cleanup. `read` returns line-numbered text; `write` creates new files and parent directories; `edit` applies exact, sequential replacements and preserves the file's CRLF/LF style.
 - **Predictable Ctrl-C** — first Ctrl-C cancels the current stream/tool and returns you to the prompt (cancellation takes effect between chunks; if the connection stalls, the background reader ends once the next data arrives or the idle timeout hits), second one exits; at the idle prompt two empty-line Ctrl-C within two seconds exit (the first shows a gray hint). The conversation history is always left in a protocol-valid state.
 - **Tab completion** — slash command names and the arguments of `/model`, `/provider` and `/thinking` complete from the current session state, and tokens starting with `@` complete filesystem paths relative to the startup directory (the `@` stays in the submitted text); command candidates refresh after a provider or model switch.
-- **Manual context compaction** — `/compact` asks the model for a structured checkpoint of the conversation and replaces everything after the system message with it; the request reuses the current history unchanged so its prefix can hit the prompt cache, and the instruction is configurable.
+- **Project instructions from AGENTS.md** — at startup rho reads `AGENTS.md` from the startup directory up to the nearest git root (only the startup directory when no `.git` is found), in outer-to-inner order, as separate system messages; each loaded file shows one dim hint line.
+- **Manual context compaction** — `/compact` asks the model for a structured checkpoint of the conversation, keeps the leading system block, and replaces everything after it; the request reuses the current history unchanged so its prefix can hit the prompt cache, and the instruction is configurable.
 - **Status line on fresh prompts** — before the initial prompt and after each turn or command, one dim line shows the current model, thinking level, the last completed turn's cache hit rate and context usage, and the retained user-input count. Ctrl-C and empty-input retries do not print it again.
 - **One resumable session** — every turn is snapshotted to `$XDG_STATE_HOME/rho/session.json`; `rho -c` reloads it and replays the history (prompt/input lines, dimmed reasoning, colored tool results) before the first prompt.
 - **Strict config validation** — unknown fields, dangling references and missing required fields fail loudly with the config path (TOML syntax errors also include a line number), exit code 2.
@@ -107,6 +108,8 @@ Config source priority: `--config <path>` > the default path `$XDG_CONFIG_HOME/r
 
 The session file lives at `$XDG_STATE_HOME/rho/session.json` (`$HOME/.local/state/rho/session.json` when unset). It holds the whole history, including reasoning and tool output, and is rewritten as a single snapshot after each turn; SQLite-style append-only logs are not used. One session exists at a time: starting rho without `-c` begins a fresh one and the first write replaces the old file, as does `/clear`.
 
+At startup rho reads `AGENTS.md` from the startup directory up to the nearest git root (that directory included; only the startup directory when no `.git` exists), adding each non-empty file in outer-to-inner order as a separate system message with its source path. Loading shows one dim hint line. `/clear` rebuilds the startup seed (configured system plus `AGENTS.md` loaded at startup) and shows the hint again; a successful `-c` restore keeps the system messages stored in the session file and prints their hints while replaying history. Read failures, invalid UTF-8, or more than 128 KiB in total abort startup with exit code 2.
+
 ### REPL commands
 
 | Command | Meaning |
@@ -114,8 +117,8 @@ The session file lives at `$XDG_STATE_HOME/rho/session.json` (`$HOME/.local/stat
 | `/model [id]` | Switch model, or list models of the current provider with the active one marked. |
 | `/provider [id]` | Switch provider, or list providers (unavailable ones are annotated with the missing variables). |
 | `/thinking [level]` | Switch thinking level, or list levels for the current model. Omitted from `/help` when the model declares none. |
-| `/compact` | Replace everything after the system message with one checkpoint summary. |
-| `/clear` | Reset history to the configured `prompt.system` (or empty if none). |
+| `/compact` | Keep the leading system block and replace everything after it with one checkpoint summary. |
+| `/clear` | Reset history to the startup seed (configured `prompt.system` plus `AGENTS.md` loaded at startup; empty if neither exists). |
 | `/help` | Show help. |
 | `/exit` | Quit (Ctrl-D also exits; at the prompt press Ctrl-C twice within two seconds — the first shows a gray hint). |
 
@@ -152,7 +155,7 @@ max_tool_steps   = 100
 dns              = ["https://223.5.5.5/dns-query"]  # optional: preferred DoH resolver
 
 [prompt]
-system = "You are rho, a local AI agent."  # omit to send no system message
+system = "You are rho, a local AI agent."  # omit to send no configured system message
 # compact = "..."                                # checkpoint instruction; the built-in one is used when omitted
 
 [providers.deepseek]
@@ -186,7 +189,7 @@ Rules worth knowing:
 - `${VAR}` in auth headers is expanded per provider. A missing variable marks that provider unavailable; other providers keep working, unless that provider was explicitly requested.
 - `compat` holds wire-format differences from the OpenAI standard, per provider: `echo_reasoning` sends `reasoning_content` back with history (OpenAI reasoning models return no chain-of-thought and have no such field). Omitting the section means OpenAI-standard behavior; the built-in DeepSeek config enables `echo_reasoning`.
 - Thinking levels are JSON object fragments merged into the top level of the request body. Level names are yours to choose.
-- `/compact` sends the current history unchanged plus `prompt.compact` as the final user message; it does not trim tool results, assistant text or earlier turns. On success the system message stays and everything after it becomes one checkpoint message, so the next turn sends system + checkpoint + the new user question. A failed, empty or cancelled compaction leaves the history untouched. Reusing the exact prefix lets the provider reuse its prompt cache; if the full prefix exceeds the window, the request fails and `/clear` starts over.
+- `/compact` sends the current history unchanged plus `prompt.compact` as the final user message; it does not trim tool results, assistant text or earlier turns. On success the leading contiguous system block stays and everything after it becomes one checkpoint message; system messages appended mid-conversation are compacted with the rest. The next turn sends the leading system block + checkpoint + the new user question. A failed, empty or cancelled compaction leaves the history untouched. Reusing the exact prefix lets the provider reuse its prompt cache; if the full prefix exceeds the window, the request fails and `/clear` starts over.
 - `dns` lists optional DoH endpoints used first, in order; the system resolver takes over only when every endpoint fails. The endpoint host must be an IP literal (`https://223.5.5.5/dns-query`; IPv6 uses `https://[2400:3200::1]/dns-query`). Answers are cached for their TTL. Android/Termux has no `/etc/resolv.conf`, so musl static builds rely on this entry to resolve names.
 - Validation is strict: unknown fields, dangling references and missing required fields abort startup with exit code 2 and the config path; TOML syntax errors also include a line number.
 
@@ -199,7 +202,7 @@ Rules worth knowing:
 - **`write`** creates a new file and any missing parent directories. It refuses to overwrite an existing file, directory or symlink, rejects NUL bytes, and writes the content as-is (no added newline, no line-ending conversion).
 - **`edit`** applies exact string replacements from an `edits` array in order. By default `old_text` must occur exactly once; `replace_all: true` replaces every match. Files are capped at 10 MiB and must be valid UTF-8 without NUL. The tool normalizes CRLF to LF for matching and writes back the detected dominant line-ending style. Each successful edit is written immediately; if a later edit fails, earlier edits stay on disk. A failed match reports the closest line and snippet when it is similar enough.
 
-Every valid tool call the model emits is executed. The host's user permissions are the only security boundary: `bash` inherits the full environment, and the file tools can read or modify anything that user can. Run `rho` as a user you are willing to have execute commands, and use it only on hosts you trust it to read.
+Tool call summaries show the full command or path without length truncation; tool outputs keep their per-tool caps. Every valid tool call the model emits is executed. The host's user permissions are the only security boundary: `bash` inherits the full environment, and the file tools can read or modify anything that user can. Run `rho` as a user you are willing to have execute commands, and use it only on hosts you trust it to read.
 
 Other limits: at most `max_tool_steps` model-initiated tool calls per turn (default 100, counting invalid calls too). Output caps come from the provider default. HTTP errors are reported directly. History is sent as-is; when a conversation exceeds the model window, the upstream request fails and you need `/clear`.
 

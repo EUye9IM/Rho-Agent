@@ -1,5 +1,6 @@
 //! rho — 轻量本地 agent REPL。库入口见 lib.rs；本文件只做参数解析、退出码、组装启动。
 
+use rho::agents;
 use rho::chat::Session;
 use rho::config;
 use rho::provider;
@@ -103,6 +104,15 @@ fn run(args: Args) -> u8 {
         }
     };
 
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let agent_docs = match agents::load(&cwd) {
+        Ok(docs) => docs,
+        Err(e) => {
+            eprintln!("{e}");
+            return EXIT_USAGE;
+        }
+    };
+
     let mut term_ui = match ui::TermUi::new() {
         Ok(u) => u,
         Err(ui::TermUiInitError::NotTty(e)) => {
@@ -125,9 +135,13 @@ fn run(args: Args) -> u8 {
     };
 
     let mut session = Session::new(cfg, selection, adapter);
+    for doc in agent_docs {
+        session = session.with_seed_system(doc.system_text(), Some(doc.hint()));
+    }
+    let mut resumed = false;
     if let Some(path) = store::default_path() {
         if args.continue_session {
-            resume(&mut session, &mut term_ui, &path);
+            resumed = resume(&mut session, &mut term_ui, &path);
         }
         session = session.with_store(path);
     } else if args.continue_session {
@@ -135,6 +149,9 @@ fn run(args: Args) -> u8 {
             &mut term_ui,
             "无法确定会话文件路径：HOME 与 XDG_STATE_HOME 均未设置",
         );
+    }
+    if !resumed {
+        session.announce_seed_hints(&mut term_ui);
     }
 
     match repl::run(&mut term_ui, session, &cancel) {
@@ -146,8 +163,8 @@ fn run(args: Args) -> u8 {
     }
 }
 
-/// `-c`：加载唯一会话文件并重放。恢复失败不阻塞启动。
-fn resume(session: &mut Session, ui: &mut dyn Ui, path: &Path) {
+/// `-c`：加载唯一会话文件并重放。恢复失败不阻塞启动；返回是否成功恢复历史。
+fn resume(session: &mut Session, ui: &mut dyn Ui, path: &Path) -> bool {
     match store::load(path) {
         Ok(history) => {
             let total = history.len();
@@ -158,14 +175,19 @@ fn resume(session: &mut Session, ui: &mut dyn Ui, path: &Path) {
             session.replace_history(history);
             session.replay(ui);
             warn(ui, &format!("已恢复 {total} 条消息（{turns} 轮）"));
+            true
         }
-        Err(store::LoadError::Missing) => warn(ui, "没有可恢复的会话，已开始新会话"),
+        Err(store::LoadError::Missing) => {
+            warn(ui, "没有可恢复的会话，已开始新会话");
+            false
+        }
         Err(store::LoadError::Corrupt(e)) => {
             let detail = match store::backup_corrupt(path) {
                 Ok(backup) => format!("{e}；已备份为 {}", backup.display()),
                 Err(backup_err) => format!("{e}；{backup_err}"),
             };
             warn(ui, &detail);
+            false
         }
     }
 }

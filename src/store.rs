@@ -105,7 +105,7 @@ mod tests {
 
     fn sample() -> Vec<Msg> {
         vec![
-            Msg::System("sys".into()),
+            Msg::system_with_hint("sys", "hint"),
             Msg::User("你好".into()),
             Msg::Summary("早先的摘要".into()),
             Msg::Assistant(AssistantMsg {
@@ -137,7 +137,9 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(loaded.len(), history.len());
-        assert!(matches!(&loaded[0], Msg::System(s) if s == "sys"));
+        assert!(
+            matches!(&loaded[0], Msg::System { text, hint: Some(h) } if text == "sys" && h == "hint")
+        );
         assert!(matches!(&loaded[2], Msg::Summary(s) if s == "早先的摘要"));
         match &loaded[3] {
             Msg::Assistant(a) => {
@@ -150,6 +152,15 @@ mod tests {
         assert!(matches!(
             &loaded[4],
             Msg::Tool { name, status: ToolStatus::Failure, .. } if name == "bash"
+        ));
+    }
+
+    #[test]
+    fn legacy_system_string_deserializes_without_hint() {
+        let loaded: Vec<Msg> = serde_json::from_str(r#"[{"System":"旧提示"}]"#).unwrap();
+        assert!(matches!(
+            &loaded[0],
+            Msg::System { text, hint: None } if text == "旧提示"
         ));
     }
 

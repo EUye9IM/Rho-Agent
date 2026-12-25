@@ -1,6 +1,6 @@
 //! bash 工具：schema、参数校验、进程组执行、单 pipe 捕获与末尾字符截断。
 
-use super::{truncate_chars, Tool, ToolContext, ToolResult, ToolSpec, ToolStatus};
+use super::{Tool, ToolContext, ToolResult, ToolSpec, ToolStatus};
 use crate::term::{self, Cancel, SignalState};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -58,8 +58,8 @@ impl Tool for BashTool {
     fn summary(&self, args: &Value) -> String {
         args.get("command")
             .and_then(Value::as_str)
-            .map(|s| truncate_chars(s, 200))
-            .unwrap_or_else(|| truncate_chars(&args.to_string(), 200))
+            .map(str::to_string)
+            .unwrap_or_else(|| args.to_string())
     }
 
     fn invoke(&self, args: Value, ctx: &ToolContext<'_>) -> ToolResult {

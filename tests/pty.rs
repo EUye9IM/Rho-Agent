@@ -711,6 +711,7 @@ fn continue_replays_persisted_history() {
     rho::store::save(
         &path,
         &[
+            Msg::system_with_hint("旧规则", "已加载 AGENTS.md：旧会话"),
             Msg::User("之前的问题".into()),
             Msg::Assistant(AssistantMsg {
                 text: Some("之前的回答".into()),
@@ -731,13 +732,15 @@ fn continue_replays_persisted_history() {
 
     let mut rho = PtyRho::spawn_in_state(&config, state, &["-c"]);
 
+    // system 正文不重放，但 hint 会在历史重放前显示。
+    rho.expect_screen("已加载 AGENTS.md：旧会话", SCREEN_TIMEOUT);
     // 用户输入行走重放路径（提示符 + 输入），不是 rustyline 的回显。
     rho.expect_screen("rho> 之前的问题", SCREEN_TIMEOUT);
     rho.expect_screen("之前的回答", SCREEN_TIMEOUT);
     rho.expect_screen("旧思考", SCREEN_TIMEOUT);
     rho.expect_screen("工具输出", SCREEN_TIMEOUT);
     rho.expect_screen("上下文摘要", SCREEN_TIMEOUT);
-    rho.expect_screen("已恢复 4 条消息（1 轮）", SCREEN_TIMEOUT);
+    rho.expect_screen("已恢复 5 条消息（1 轮）", SCREEN_TIMEOUT);
 
     rho.send_line("/exit");
     assert_eq!(rho.expect_exit(Duration::from_secs(5)), 0);
@@ -897,4 +900,25 @@ fn english_spaces_survive_streaming() {
     std::thread::sleep(SETTLE);
     rho.send_line("/exit");
     assert_eq!(rho.expect_exit(Duration::from_secs(5)), 0);
+}
+
+/// 启动时加载 AGENTS.md 并在界面显示提示。
+#[test]
+fn startup_shows_agents_md_hint() {
+    let config = write_config("http://127.0.0.1:1");
+    let cwd = std::env::temp_dir().join(format!(
+        "rho-pty-agents-{}-{}",
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(cwd.join("AGENTS.md"), "项目规则").unwrap();
+
+    let mut rho = PtyRho::spawn_in_dir(&config, &cwd);
+    rho.expect_screen("rho>", SCREEN_TIMEOUT);
+    rho.expect_screen("已加载 AGENTS.md", SCREEN_TIMEOUT);
+    std::thread::sleep(SETTLE);
+    rho.send_line("/exit");
+    assert_eq!(rho.expect_exit(Duration::from_secs(5)), 0);
+    let _ = std::fs::remove_dir_all(&cwd);
 }

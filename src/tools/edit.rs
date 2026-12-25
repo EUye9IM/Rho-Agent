@@ -61,7 +61,7 @@ impl Tool for EditTool {
     fn summary(&self, args: &Value) -> String {
         args.get("path")
             .and_then(Value::as_str)
-            .map(|s| truncate_chars(s, 200))
+            .map(str::to_string)
             .unwrap_or_else(|| "…".to_string())
     }
 

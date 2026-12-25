@@ -41,15 +41,17 @@ src/
     expand.rs    header 值 ${VAR} 展开；明文密钥告警
   message.rs     与协议解耦的消息模型 Msg / AssistantMsg / ToolCall / ToolStatus
                  （chat 与 provider 共用；serde 表示即会话文件格式）
-  prompt.rs      会话消息容器 PromptContext：system 播种与 /clear 重置；
+  prompt.rs      会话消息容器 PromptContext：多条 system 播种与 /clear 重置；
                  压缩改写由 chat 直接操作 messages，这里不做请求
+  agents.rs      启动期发现并读取 AGENTS.md：启动目录向上到最近 .git 根，
+                 外层到内层顺序，合计大小上限
   store.rs       会话文件：默认路径、全量快照的原子写（临时文件 + rename）、
                  读取失败的分工（不存在 / 损坏）与损坏文件备份
   commands.rs    斜杠命令元数据、解析、执行与命令补全候选；
                  执行只修改 Session 并返回 CommandEffect，输出由 repl 交给 Ui
-  context.rs     上下文压缩的纯函数：system 之后的整体切点、
+  context.rs     上下文压缩的纯函数：前导 system 块之后的整体切点、
                  token 粗估、内置摘要指令常量
-  text.rs        文本工具函数：按 Unicode 字符截断（无内部依赖，供 tools / context / chat 使用）
+  text.rs        文本工具函数：按 Unicode 字符截断（无内部依赖，供工具失败提示使用）
   markdown.rs    正文 markdown 的流式渲染：行首块识别（标题/列表/引用/围栏代码块/
                  分隔线）、行内标记经 pulldown-cmark 映射为 ANSI、未完成行的
                  安全前缀判定；只返回待写文本
@@ -79,7 +81,8 @@ src/
                  usage 解析（含 stream_options.include_usage 与缓存命中字段）
     openai_responses.rs
                  openai_responses：/responses、input items、
-                 function_call / function_call_output、reasoning summary 与最终 response 事件
+                 function_call / function_call_output、前导 system 进 instructions、
+                 中途 system 留在 input、reasoning summary 与最终 response 事件
   sse.rs         SSE 行解析器（纯函数，可夹具测试）
   tools/         工具中间层与内置工具：
     mod.rs       Tool trait、ToolSpec、ToolResult、ToolStatus、ToolContext、注册表
@@ -103,14 +106,14 @@ src/
     scripted.rs  测试实现 ScriptedUi（预排输入、收集渲染事件）
 ```
 
-依赖方向为 `repl → commands/chat/ui`；`commands → chat/completion`，`chat → provider → sse/message`，`chat → prompt → message`，`chat → tools → term`，`chat → store → message`，`ui → completion/render → text`，`context → text`。`render` 是 `markdown` 的唯一调用方；`markdown` 只依赖 pulldown-cmark 与自身，不读终端宽度、不写终端。`store` 只依赖 `message`：文件格式就是 `Msg` 的 serde 表示，路径由 `main` 计算并注入 `Session`。`completion` 定义补全协议与 `@` 路径候选，`ui` 只把候选适配到 rustyline；`commands` 持有命令语义与命令候选，`repl` 负责按调用注入当前快照。`Msg`/`AssistantMsg`/`ToolCall` 放在 `message.rs`，chat 与 provider 都只依赖这个共享模型，provider 不再反向依赖 chat。`config` 被各层读取，处于依赖关系底层。`render` 提供有状态渲染器（`Renderer`）与 `RenderEvent`：`chat` 只产生 `RenderEvent`，`ui` 持有 `Renderer` 把事件序列化为待写文本，按标准输出/标准错误分流写入终端。提示符前的 `RenderEvent::Status` 同时承担“确保行首”的职责，因此不再单独发折行事件。
+依赖方向为 `repl → commands/chat/ui`；`commands → chat/completion`，`chat → provider → sse/message`，`chat → prompt → message`，`chat → tools → term`，`chat → store → message`，`ui → completion/render → text`，`context → text`，`main → agents`。`render` 是 `markdown` 的唯一调用方；`markdown` 只依赖 pulldown-cmark 与自身，不读终端宽度、不写终端。`store` 只依赖 `message`：文件格式就是 `Msg` 的 serde 表示，路径由 `main` 计算并注入 `Session`。`completion` 定义补全协议与 `@` 路径候选，`ui` 只把候选适配到 rustyline；`commands` 持有命令语义与命令候选，`repl` 负责按调用注入当前快照。`Msg`/`AssistantMsg`/`ToolCall` 放在 `message.rs`，chat 与 provider 都只依赖这个共享模型，provider 不再反向依赖 chat。`config` 被各层读取，处于依赖关系底层。`render` 提供有状态渲染器（`Renderer`）与 `RenderEvent`：`chat` 只产生 `RenderEvent`，`ui` 持有 `Renderer` 把事件序列化为待写文本，按标准输出/标准错误分流写入终端。提示符前的 `RenderEvent::Status` 同时承担“确保行首”的职责，因此不再单独发折行事件。
 
 ## 三、关键数据类型
 
 ```rust
 // message.rs — 内部消息模型（与协议解耦，适配层负责映射）
 enum Msg {
-    System(String),
+    System { text: String, hint: Option<String> }, // hint 只在插入时展示给界面，不发送给模型
     Summary(String),                      // /compact 产出的检查点，位于 system 之后
     User(String),
     Assistant(AssistantMsg),   // 载荷见下；流终态与历史共用同一类型
@@ -139,7 +142,7 @@ struct ToolContext<'a> { cwd: &'a Path, cancel: &'a Cancel }
 trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
     fn invoke(&self, args: Value, ctx: &ToolContext<'_>) -> ToolResult;
-    fn summary(&self, args: &Value) -> String; // 调用行摘要，默认紧凑 JSON
+    fn summary(&self, args: &Value) -> String; // 调用行摘要，默认紧凑 JSON，完整显示不截断
 }
 ```
 
@@ -213,7 +216,7 @@ enum ReadOutcome {
 - 测试实现 `ScriptedUi`：预排输入队列 + 收集渲染事件，驱动 `repl → agent loop → tools` 全链路。
 
 - `TurnAcc`（worker 线程的每流累加器）：按 `index` 组装多段 `tool_calls`、累积 text/reasoning 与上游 `usage`；流正常结束时组装为完整 Assistant 消息经 `Final` 交付主线程（`usage` 走前置的 `Usage` 事件）。取消时主线程 drop Receiver，累加器随 worker 结束一起丢弃。
-- OpenAI Responses：`openai_responses` 适配器把历史映射为 `input` items（user/assistant 文本、`function_call`、`function_call_output`），系统提示写入顶层 `instructions`；流式事件按 `response.output_text.delta` / reasoning summary / `function_call_arguments.delta` 累积，`response.completed` / `response.incomplete` 作为终态，`response.failed` / `error` 直接报错。
+- OpenAI Responses：`openai_responses` 适配器把历史映射为 `input` items（user/assistant 文本、`function_call`、`function_call_output`）。开头的连续 system 块与 `Msg::Summary` 拼进顶层 `instructions`；输入部分已经出现消息后追加的 `Msg::System` 写成 `input` 里的 `system` 消息，保留原位置。流式事件按 `response.output_text.delta` / reasoning summary / `function_call_arguments.delta` 累积，`response.completed` / `response.incomplete` 作为终态，`response.failed` / `error` 直接报错。
 - Anthropic Messages：尚未实现；`protocol` 指向未知协议时返回可展示的错误。
 
 ## 四、Agent 工具循环（chat）
@@ -253,10 +256,10 @@ loop {
 - **提交资格（worker 侧）**：`finish_reason` 为 `stop`/`tool_calls`/空才发 `Final`；`length`/`content_filter` 等截断原因在 worker 内直接发 `Error`，被截断的 tool_calls 丢弃。主线程收到 `Final` 才提交，收到 `Error`（含通道断开）就按错误收尾。
 - **取消在两个粒度检查**：接收循环逐事件检查（含持续有事件时）；工具序列逐个调用前检查。任一处发现取消即按占位规则收尾。终端 I/O 失败（fatal）同样在流收尾与逐个调用前检查：流收尾后发现则不提交 Assistant 直接上抛；批次中途发现则剩余调用补“终端输出失败”占位后上抛；两者均映射 exit 1。
 - **限额逐个前置检查**：每个调用执行前先检查限额；所有模型发起的调用都计数（含参数解析失败/未知工具/工具内部错误），防止错误调用无限循环。
-- **单会话持久化**：`Session` 默认不持有存储（构造会话不接触文件系统），`main` 用 `with_store(path)` 注入 `$XDG_STATE_HOME/rho/session.json`（未设置时为 `$HOME/.local/state/rho/session.json`）。写入点是「历史回到合法边界」：`turn_inner` 的 push `Msg::User` 之后、无 tool_calls 的 Assistant 提交之后、`run_tool_calls` 返回之后（所有占位已补齐），以及 `/compact` 成功与 `/clear` 之后；单个工具结果提交后不写，避免留下未配对的 `Assistant(tool_calls)`。每次写都是全量快照：同目录 `session.json.tmp` + `rename`。写盘失败不打断对话，同一进程内只输出一行暗淡提示。`-c` 加载失败时区分「文件不存在」与「解析失败」：后者把原文件改名为 `session.json.bad` 再开新会话。恢复后 `Session::replay` 在第一个提示符前把历史交给 `Renderer`（`UserInput` / `ReasoningDelta` / `TextDelta` / `ToolCall` / `ToolResult` / `Summary`），`Msg::System` 不重放；文件里的 `Msg::System` 与 `Msg::Summary` 原样保留，会话自包含。
-- **正文与思考块的 markdown 渲染**：`TextDelta` 与 `ReasoningDelta` 各持一个 `markdown::Markdown` 实例，状态互不干扰；思考块实例的基础样式是暗淡色，每次关闭样式后重新应用（SGR 22 会同时关闭 bold 与 dim）。行内加粗/斜体/删除线/行内代码/链接映射为 ANSI；行内 `$...$` 以暗淡斜体输出；块级 `$$...$$`（单行与跨行两种）去掉定界符后整块四空格缩进、逐行暗淡斜体，内容不做行内解析（`\frac`、`^`、`_` 仍是字面量）；块级识别标题（保留 `#` 数量，统一青色加粗）、无序与有序列表（按缩进每层两空格，保留原文标记）、引用（每行 `│ ` 前缀）、围栏代码块（四空格缩进 + 暗淡，内容不做行内解析）、分隔线（固定 40 字符）、表格（`|` 开头且下一行是分隔行才确认，整块缓冲后按列宽对齐，列宽取单元格纯文本的 `unicode-width`，分隔行的冒号决定左/中/右对齐）。流式切分以行为界：行内标记都已闭合的前缀立即渲染，未闭合的尾部留到换行或 `flush`；`Renderer::close` 在状态栏、工具行、错误之前 flush 未完成的行。表格在流式过程里等整块结束才显示；图片、HTML、脚注按原文输出。不做语法高亮、折行对齐、终端宽度感知与超宽表格截断。`RenderEvent::Notice` 是界面文本（命令输出、会话与写盘提示），由 `Renderer` 原样写出，不经过 markdown。
+- **单会话持久化**：`Session` 默认不持有存储（构造会话不接触文件系统），`main` 用 `with_store(path)` 注入 `$XDG_STATE_HOME/rho/session.json`（未设置时为 `$HOME/.local/state/rho/session.json`）。写入点是「历史回到合法边界」：`turn_inner` 的 push `Msg::User` 之后、无 tool_calls 的 Assistant 提交之后、`run_tool_calls` 返回之后（所有占位已补齐），以及 `/compact` 成功与 `/clear` 之后；单个工具结果提交后不写，避免留下未配对的 `Assistant(tool_calls)`。每次写都是全量快照：同目录 `session.json.tmp` + `rename`。写盘失败不打断对话，同一进程内只输出一行暗淡提示。`-c` 加载失败时区分「文件不存在」与「解析失败」：后者把原文件改名为 `session.json.bad` 再开新会话。恢复后 `Session::replay` 在第一个提示符前把历史交给 `Renderer`（`UserInput` / `ReasoningDelta` / `TextDelta` / `ToolCall` / `ToolResult` / `Summary`），`Msg::System` 正文不重放，但带 `hint` 的项经 `RenderEvent::SystemHint` 输出；文件里的 `Msg::System` 与 `Msg::Summary` 原样保留，会话自包含。`main` 启动时用 `agents::load` 读取 `AGENTS.md`，通过 `Session::with_seed_system` 把每个文件作为独立 system 消息加入启动种子；带 `hint` 的种子在新会话启动以及 `/clear` 重建时经 `RenderEvent::SystemHint` 显示一行暗淡提示；`-c` 成功恢复历史时不单独 announce 种子提示，由 `replay` 打印文件里每条 system 消息的 `hint`。运行时插入 system 走 `Session::append_system`，不进入 `/clear` 的种子。
+- **正文与思考块的 markdown 渲染**：`TextDelta` 与 `ReasoningDelta` 各持一个 `markdown::Markdown` 实例，状态互不干扰；思考块实例的基础样式是暗淡色，每次关闭样式后重新应用（SGR 22 会同时关闭 bold 与 dim）。行内加粗/斜体/删除线/行内代码/链接映射为 ANSI；行内 `$...$` 以暗淡斜体输出；块级 `$$...$$`（单行与跨行两种）去掉定界符后整块四空格缩进、逐行暗淡斜体，内容不做行内解析（`\frac`、`^`、`_` 仍是字面量）；块级识别标题（保留 `#` 数量，统一青色加粗）、无序与有序列表（按缩进每层两空格，保留原文标记）、引用（每行 `│ ` 前缀）、围栏代码块（四空格缩进 + 暗淡，内容不做行内解析）、分隔线（固定 40 字符）、表格（`|` 开头且下一行是分隔行才确认，整块缓冲后按列宽对齐，列宽取单元格纯文本的 `unicode-width`，分隔行的冒号决定左/中/右对齐）。流式切分以行为界：行内标记都已闭合的前缀立即渲染，未闭合的尾部留到换行或 `flush`；`Renderer::close` 在状态栏、工具行、错误之前 flush 未完成的行。表格在流式过程里等整块结束才显示；图片、HTML、脚注按原文输出。不做语法高亮、折行对齐、终端宽度感知与超宽表格截断。`RenderEvent::Notice` 是界面文本（命令输出、会话与写盘提示），由 `Renderer` 原样写出，不经过 markdown；`RenderEvent::SystemHint` 是插入 system 消息时的界面提示，由 `Renderer` 写成暗淡单行。
 - **历史即上下文**：`PromptContext.messages`（`Vec<Msg>`）原样序列化进请求；窗口超限时展示错误。`/compact` 请求也使用完整历史前缀，前缀本身超出窗口时会失败，`/clear` 可重开。
-- **压缩（`/compact`）**：`context::plan` 返回 system 之后到历史末尾的区间，`Assistant(tool_calls)` 与随后的 `Tool` 随整段一起替换。请求是当前历史原样副本 + 末尾一条 `prompt.compact`（没有配置时用 `context::DEFAULT_COMPACT_PROMPT`），不裁剪工具结果或正文，system 也原样发送，因此与之前的请求共享完整前缀；`build_body` 与 `tools` 与普通回合一致、thinking 片段传 `None`。收流复用 `drive_stream(render = false)`：不渲染正文，仍逐块轮询取消。摘要正文原样使用；成功时 `PromptContext.messages.splice` 把 system 之后全部换成一条 `Msg::Summary`，下一轮请求即为 system + 摘要 + 新用户消息。失败/空回复/取消都不改动历史。压缩命令本身不额外发状态栏；下一次提示符前仍按常规打印。
+- **压缩（`/compact`）**：`context::plan` 保留开头连续的多条 `Msg::System`，返回其后到历史末尾的区间；中途追加的 system 消息与 `Assistant(tool_calls)`、随后的 `Tool` 一起随整段替换。请求是当前历史原样副本 + 末尾一条 `prompt.compact`（没有配置时用 `context::DEFAULT_COMPACT_PROMPT`），不裁剪工具结果或正文，system 也原样发送，因此与之前的请求共享完整前缀；`build_body` 与 `tools` 与普通回合一致、thinking 片段传 `None`。收流复用 `drive_stream(render = false)`：不渲染正文，仍逐块轮询取消。摘要正文原样使用；成功时 `PromptContext.messages.splice` 把前导 system 块之后全部换成一条 `Msg::Summary`，下一轮请求即为前导 system 块 + 摘要 + 新用户消息。失败/空回复/取消都不改动历史。压缩命令本身不额外发状态栏；下一次提示符前仍按常规打印。
 - **提示符状态栏**：REPL 在初始提示、回合或斜杠命令之后的新提示前用 `Session::status_line()` 发一条 `RenderEvent::Status`；Ctrl-C 与空输入的重试不重复打印。`last_usage` 保存最近一次回合最后一次成功请求的用量，`/clear`、`/compact` 与模型/供应商切换后清空；轮次由当前历史中 `Msg::User` 的条数派生，`/clear` 与压缩后归零。用量与选择都不写会话文件。
 - **usage 采集**：Chat Completions 的 `build_body` 恒发 `stream_options.include_usage`；usage 通常出现在 `choices` 为空的末尾 chunk，因此适配器在判空之前读取，缓存命中取 `prompt_tokens_details.cached_tokens` 或 DeepSeek 的 `prompt_cache_hit_tokens`。Responses 从 `response.completed` 的 `usage.input_tokens_details.cached_tokens` 取。worker 在 `Final` 之前发 `Usage`，主线程只在收到 `Final` 时采纳，保证失败或取消的请求不会污染状态栏。
 - **reasoning 随历史回传由 `compat.echo_reasoning` 决定**：打开时序列化进 assistant 消息，关闭时丢弃（适配层职责）；`CompatConfig` 默认保持 OpenAI 标准行为（不回传思维链），内置 DeepSeek 配置显式打开 `echo_reasoning`。
@@ -294,7 +297,7 @@ exit 0：/exit、空闲态 Ctrl-C 双按、Ctrl-D（均正常退出）
 
 | 层 | 方式 |
 |---|---|
-| `sse.rs` / `config` / `tools` 参数校验与截断 / `expand` | 纯单元测试，录制夹具 |
+| `sse.rs` / `config` / `tools` 参数校验与截断 / `expand` / `agents` 发现与读取 | 纯单元测试，录制夹具与临时目录 |
 | `render` 格式（含状态栏字段省略规则、用量压缩单位）/ `ui::prompt_rows`（回收时上移的行数）/ `ui::should_erase_hint` / `repl::within_window`（双按窗口） | 纯单元测试，无 TTY |
 | `commands` 命令补全候选与命令文案、`completion` 路径候选 / `ui::helper` 的 Pair 适配 | 纯单元测试，无 TTY；`tests/repl_flow.rs` 覆盖模型切换后的候选刷新 |
 | `provider::openai` / `provider::openai_responses` 解析 | 单元测试：构造 JSON chunk/事件 → `ChunkOutcome` / `TurnAcc` |
