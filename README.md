@@ -115,7 +115,7 @@ At startup rho reads `AGENTS.md` from the startup directory up to the nearest gi
 | Command | Meaning |
 |---|---|
 | `/model [id]` | Switch model, or list models of the current provider with the active one marked. |
-| `/provider [id]` | Switch provider, or list providers (unavailable ones are annotated with the missing variables). |
+| `/provider [id]` | Switch provider, or list available providers with the active one marked. |
 | `/thinking [level]` | Switch thinking level, or list levels for the current model. Omitted from `/help` when the model declares none. |
 | `/compact` | Keep the leading system block and replace everything after it with one checkpoint summary. |
 | `/clear` | Reset history to the startup seed (configured `prompt.system` plus `AGENTS.md` loaded at startup; empty if neither exists). |

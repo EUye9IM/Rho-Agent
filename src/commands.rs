@@ -147,16 +147,15 @@ fn provider(session: &mut Session, arg: &str) -> Result<CommandEffect, String> {
     if arg.is_empty() {
         let mut lines = vec!["可用供应商：".to_string()];
         for (id, _) in config::providers_in_order(session.cfg()) {
+            if config::provider_availability(session.cfg(), id).is_err() {
+                continue;
+            }
             let mark = if id == &session.selection().provider_id {
                 "*"
             } else {
                 " "
             };
-            let status = match config::provider_availability(session.cfg(), id) {
-                Ok(()) => String::new(),
-                Err(e) => format!("（不可用：{e}）"),
-            };
-            lines.push(format!("  {mark} {id}{status}"));
+            lines.push(format!("  {mark} {id}"));
         }
         return Ok(CommandEffect::Continue(lines.join("\n")));
     }
@@ -209,6 +208,7 @@ impl CompletionData {
         let selection = session.selection();
         let provider_id = selection.provider_id.clone();
         let providers = config::providers_in_order(session.cfg())
+            .filter(|(id, _)| config::provider_availability(session.cfg(), id).is_ok())
             .map(|(id, _)| id.clone())
             .collect();
         let models = config::models_in_order(session.cfg())

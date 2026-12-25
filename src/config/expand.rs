@@ -1,4 +1,4 @@
-//! header 值 `${VAR}` 展开；明文密钥告警。
+//! header 值 `${VAR}` 展开。
 
 use std::collections::BTreeSet;
 
@@ -81,22 +81,6 @@ pub fn expand_headers_with(
 /// 生产入口：从进程环境展开整个 header 表。
 pub fn expand_headers(headers: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
     expand_headers_with(headers, |name| std::env::var(name).ok())
-}
-
-/// 疑似明文密钥告警（只告警不阻断）。
-pub fn warn_plaintext_secrets(headers: &[(String, String)]) {
-    for (name, value) in headers {
-        // 含 ${...} 的是模板，展开后才可能出现密钥，不在此告警。
-        if value.contains("${") {
-            continue;
-        }
-        let lower = value.trim().to_ascii_lowercase();
-        // 只认常见密钥前缀，避免把普通值（如 task-xxx）误报为密钥。
-        let looks_secret = lower.starts_with("sk-") || lower.starts_with("bearer ");
-        if looks_secret {
-            eprintln!("警告：header `{name}` 疑似包含明文密钥，建议改用 ${{VAR}} 形式");
-        }
-    }
 }
 
 #[cfg(test)]

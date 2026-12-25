@@ -296,7 +296,7 @@ models."m" = { context_window = 1000 }
 }
 
 #[test]
-fn unavailable_provider_is_marked_in_listing() {
+fn unavailable_provider_is_hidden_from_listing() {
     let mut ui = ScriptedUi::new(vec![
         ReadOutcome::Line("/provider".into()),
         ReadOutcome::Line("/exit".into()),
@@ -328,8 +328,9 @@ auth.headers = { Authorization = "Bearer ${RHO_MISSING_KEY_FOR_TEST}" }
             _ => None,
         })
         .collect();
-    assert!(text.contains("other"));
-    assert!(text.contains("不可用"));
+    assert!(text.contains("mock"));
+    assert!(!text.contains("other"));
+    assert!(!text.contains("不可用"));
 }
 
 struct FatalUi;

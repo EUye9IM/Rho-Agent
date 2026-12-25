@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 
 pub use dns::parse_endpoint as parse_dns_endpoint;
 pub use expand::expand_headers;
-pub use expand::warn_plaintext_secrets;
 pub use validate::{validate, ValidationError};
 
 /// 有序 map：IndexMap 保插入序（与 toml preserve_order 同底座），
@@ -209,10 +208,6 @@ fn parse_and_validate(source: &str, label: &str) -> Result<Config, String> {
             None => format!("配置解析失败 {label}：{e}"),
         }
     })?;
-    // 明文密钥告警在加载时统一扫描一次，选择/切换阶段不再重复打印。
-    for (_, provider) in providers_in_order(&cfg) {
-        warn_plaintext_secrets(&header_pairs(provider));
-    }
     match validate(&cfg) {
         Ok(()) => Ok(cfg),
         Err(errs) => {
@@ -258,7 +253,7 @@ fn provider_unavailable(id: &str, err: String) -> String {
     format!("供应商 {id} 不可用：{err}")
 }
 
-/// 供应商是否可用（已声明且认证变量齐全）。REPL /provider 列表标注用。
+/// 供应商是否可用（已声明且认证变量齐全）。REPL /provider 列表过滤用。
 pub fn provider_availability(cfg: &Config, provider_id: &str) -> Result<(), String> {
     let provider = cfg
         .providers
