@@ -131,6 +131,15 @@ impl Markdown {
         out
     }
 
+    /// 清空流式状态：块结束时调用，避免未闭合的围栏、公式或表格跨块残留。
+    pub fn reset(&mut self) {
+        self.pending.clear();
+        self.fence = None;
+        self.table = None;
+        self.display_math = false;
+        self.line_started = false;
+    }
+
     /// 是否处于围栏代码块内。
     fn in_open_block(&self) -> bool {
         self.fence.is_some()
@@ -862,6 +871,24 @@ mod tests {
                  {BOLD_OFF}{CYAN}still code{RESET}\n"
             )
         );
+    }
+
+    #[test]
+    fn reset_clears_unclosed_block_state() {
+        let mut md = Markdown::new();
+        assert_eq!(md.push("```\ncode"), "");
+        md.reset();
+        assert_eq!(md.push("普通\n"), "普通\n");
+
+        let mut md = Markdown::new();
+        let _ = md.push("$$\nx = y");
+        md.reset();
+        assert_eq!(md.push("普通\n"), "普通\n");
+
+        let mut md = Markdown::new();
+        assert_eq!(md.push("| a |\n"), "");
+        md.reset();
+        assert_eq!(md.push("普通\n"), "普通\n");
     }
 
     #[test]

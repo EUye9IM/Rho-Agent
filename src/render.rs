@@ -308,6 +308,7 @@ impl Renderer {
     }
 
     /// 收尾当前块：先把对应 markdown 未完成的行吐出来，再补关闭序列。
+    /// 同时清空两套 markdown 的流式状态，避免未闭合的围栏、公式或表格跨块残留。
     /// 块回到 Idle。
     fn close(&mut self, stdout: &mut String) {
         let tail = match self.block {
@@ -319,6 +320,8 @@ impl Renderer {
         if self.block == Block::Reasoning || !tail.is_empty() {
             stdout.push_str(RESET);
         }
+        self.reasoning.reset();
+        self.text.reset();
         self.block = Block::Idle;
     }
 }
@@ -383,6 +386,16 @@ mod tests {
         let _ = r.event(&RenderEvent::ReasoningDelta("想".into()));
         let out = r.event(&RenderEvent::Summary("摘要".into()));
         assert!(out.stdout.starts_with(RESET), "out was {:?}", out.stdout);
+    }
+
+    #[test]
+    fn unclosed_fence_does_not_leak_into_the_next_reasoning_block() {
+        let mut r = Renderer::new();
+        r.event(&RenderEvent::ReasoningDelta("```\ncode".into()));
+        r.event(&RenderEvent::Status(status(None)));
+
+        let out = r.event(&RenderEvent::ReasoningDelta("新思考\n".into()));
+        assert_eq!(stdout(&out), "\x1b[2m新思考\n");
     }
 
     #[test]
