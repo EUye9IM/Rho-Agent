@@ -69,6 +69,9 @@ pub fn run(ui: &mut dyn Ui, mut session: Session, cancel: &Cancel) -> Result<(),
                 // 命令的 `/` 必须紧贴行首：行首留空白就让整行按普通输入发送，
                 // 这样 `/home/x` 这类路径可以直接交给模型。
                 if line.starts_with('/') {
+                    // 清掉上一轮被打断后遗留的单次 Ctrl-C，避免命令里的流式请求
+                    // （/compact）一启动就被旧的取消状态打断；双按退出已由循环顶部拦截。
+                    cancel.advance_epoch();
                     let result = handle_command(ui, &mut session, cancel, trimmed)?;
                     check_fatal(ui)?;
                     if cancel.is_quit() {

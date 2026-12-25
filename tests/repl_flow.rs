@@ -4,6 +4,7 @@ use rho::chat::Session;
 use rho::commands;
 use rho::completion::CompletionProvider;
 use rho::config;
+use rho::message::Msg;
 use rho::provider;
 use rho::render::RenderEvent;
 use rho::repl::{self, ReplExit};
@@ -128,6 +129,31 @@ fn prompt_status_reflects_model_and_thinking_switch() {
     // /thinking 之后的下一次提示符前：新档位。
     assert_eq!(statuses[2].model, "mock/n");
     assert_eq!(statuses[2].thinking.as_deref(), Some("low"));
+}
+
+#[test]
+fn stale_single_interrupt_does_not_cancel_slash_command() {
+    // 上一轮被打断后遗留的单次 Ctrl-C 不能传给 /compact 的流式请求。
+    let mut ui = ScriptedUi::new(vec![
+        ReadOutcome::Line("/compact".into()),
+        ReadOutcome::Line("/exit".into()),
+    ]);
+    let cancel = Cancel::new();
+    cancel.inject();
+    let mut session = session();
+    session.replace_history(vec![
+        Msg::User("u".into()),
+        Msg::Assistant(rho::message::AssistantMsg {
+            text: Some("a".into()),
+            reasoning: None,
+            tool_calls: vec![],
+        }),
+    ]);
+    repl::run(&mut ui, session, &cancel).unwrap();
+    assert!(!ui
+        .rendered
+        .iter()
+        .any(|e| matches!(e, RenderEvent::Error(t) if t.contains("已取消压缩"))));
 }
 
 #[test]
